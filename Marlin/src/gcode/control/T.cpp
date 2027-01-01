@@ -23,6 +23,7 @@
 #include "../gcode.h"
 #include "../../module/tool_change.h"
 #include "../../../../snapmaker/src/module/toolhead_3dp.h"
+#include "../../../../snapmaker/src/service/tool_tuning.h"
 
 #if ENABLED(DEBUG_LEVELING_FEATURE) || EXTRUDERS > 1
   #include "../../module/motion.h"
@@ -67,7 +68,7 @@ void GcodeSuite::T(const uint8_t tool_index) {
 
   #else
 
-    printer1->ToolChange(tool_index);
+    if (printer1->ToolChange(tool_index) == E_SUCCESS) tool_tuning.ApplySpeed();
     // tool_change(
     //   tool_index,
     //   MMM_TO_MMS(parser.linearval('F')),

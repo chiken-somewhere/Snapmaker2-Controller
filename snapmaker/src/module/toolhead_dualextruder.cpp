@@ -34,6 +34,7 @@
 #include "../../../Marlin/src/feature/bedlevel/bedlevel.h"
 #include "../../../Marlin/src/module/tool_change.h"
 #include "../service/safety.h"
+#include "../service/tool_tuning.h"
 #include "src/feature/runout.h"
 
 #define USE_FDM_INTERRUPT_LOG
@@ -987,7 +988,7 @@ ErrCode ToolHeadDualExtruder::HmiGetFilamentState(SSTP_Event_t &event) {
 }
 
 ErrCode ToolHeadDualExtruder::HmiGetHotendTemp(SSTP_Event_t &event) {
-  uint8_t buff[8];
+  uint8_t buff[8 + TOOL_TUNING_REPORT_SIZE];
   int16_t tmp_i16;
 
   int i = 0;
@@ -1001,6 +1002,9 @@ ErrCode ToolHeadDualExtruder::HmiGetHotendTemp(SSTP_Event_t &event) {
   HWORD_TO_PDU_BYTES_INDE_MOVE(buff, tmp_i16, i);
   tmp_i16 = (int16_t)thermalManager.degTargetHotend(1);
   HWORD_TO_PDU_BYTES_INDE_MOVE(buff, tmp_i16, i);
+
+  // the stock touchscreen only reads the values above
+  i += tool_tuning.Write(buff + i);
 
   event.data   = buff;
   event.length = (uint16_t)i;
@@ -1025,6 +1029,7 @@ ErrCode ToolHeadDualExtruder::HmiRequestToolChange(SSTP_Event_t &event) {
 
   if (err == E_SUCCESS) {
     buf[0] = 0;
+    tool_tuning.ApplySpeed();
   } else {
     buf[0] = 1;
   }
