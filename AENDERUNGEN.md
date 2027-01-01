@@ -1,4 +1,4 @@
-# Snapmaker 2.0 Controller 5.2.52: Verbesserungen für die normale Maschine
+# Snapmaker 2.0 Controller 5.2.53: Verbesserungen für die normale Maschine
 
 Für A150, A250 und A350 ohne zweiten Dualextruder. Grundlage ist die Originalfirmware 5.2.1
 (Snapmaker2-Controller, Commit `314c167b0a1ce331d867b10abd32e00908e4aa9c`).
@@ -21,6 +21,7 @@ Verfahrwege, Leveling und Y-Richtung sind wie im Original.
 | `G92` | überschreibt auch nicht genannte Achsen im Workspace | ändert nur die genannten |
 | `M428` | nur bis zum Neustart | mit `M500` speicherbar |
 | Position zum Kopftausch | fest in der Display-App | einstellbar und speicherbar mit `M3102` |
+| `M1999` (Neustart) nach Not-Aus | gesperrt, nur Aus- und Einschalten | geht, ist der Knopf noch gedrückt, sperrt die Maschine danach wieder |
 | `M104 S0` ohne `T` | nur die aktive Düse aus | alle Düsen aus |
 | `M218` | zeigt nur Offsets | zeigt alle Offsets und Live-Z |
 | `M503` | | listet zusätzlich Workspaces, `M206` der Laser, `M412`, `M3101` und Live-Z |
@@ -67,16 +68,13 @@ Die Stelle, an die die Maschine zum Tauschen des Kopfs von Hand fährt.
 
 ## Bauen
 
+Die Änderungen sind in diesem Branch schon enthalten.
+
 ```
-git clone https://github.com/Snapmaker/Snapmaker2-Controller
-cd Snapmaker2-Controller
-git checkout 314c167b0a1ce331d867b10abd32e00908e4aa9c
-git apply ../controller.patch
 pio run
 pio run -t pack
 ```
 
-- Schon 5.2.51 eingespielt? Dann nur `git apply ../controller-update-5.2.52.patch`.
 - Beim Update werden Einstellungen und Bettraster der Originalfirmware übernommen. Einmal `M500` senden.
 - **Zurück zur Originalfirmware:** Einstellungen und Bettraster gehen verloren, danach neu leveln.
 

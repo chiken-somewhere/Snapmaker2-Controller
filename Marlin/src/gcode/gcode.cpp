@@ -973,6 +973,12 @@ void GcodeSuite::process_parsed_command(
         }
         return;
       case LOCK_SOURCE_EMERGENCY_STOP:
+        // only M1999: restart from the touchscreen. If the button is still pressed after
+        // the restart, the machine is locked again
+        if (parser.command_letter == 'M' && parser.codenum == 1999) {
+          execute_command();
+          return;
+        }
         ok_to_send();
         SERIAL_ECHOLN("emergency stop state, please restart the machine");
         return;

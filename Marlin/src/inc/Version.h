@@ -38,7 +38,7 @@
   /**
    * Marlin release version identifier
    */
-  #define SHORT_BUILD_VERSION "SM2-5.2.52"
+  #define SHORT_BUILD_VERSION "SM2-5.2.53"
 
   /**
    * Verbose version identifier which should contain a reference to the location
