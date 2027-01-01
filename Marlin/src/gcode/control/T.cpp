@@ -20,6 +20,9 @@
  *
  */
 
+#include "../../module/stepper_indirection.h"
+#include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
+#include "../../../../snapmaker/src/service/system.h"
 #include "../gcode.h"
 #include "../../module/tool_change.h"
 #include "../../../../snapmaker/src/module/toolhead_3dp.h"
@@ -67,7 +70,25 @@ void GcodeSuite::T(const uint8_t tool_index) {
 
   #else
 
-    printer1->ToolChange(tool_index);
+    // T0/T1 always mean head A, end a motor test of M3100
+    if (e_dir_side >= 0) dual_extruder_b.ReleaseMotor();
+
+    if (tool_index < EXTRUDERS && !dual_extruder_b.IsActive()) {
+      printer1->ToolChange(tool_index);
+    }
+    else {
+      // T2/T3 or back from there
+      const ErrCode ret = tool_index < EXTRUDERS ? dual_extruder_b.SelectHeadA(tool_index)
+                                                 : dual_extruder_b.SelectTool(tool_index);
+      if (ret != E_SUCCESS) {
+        SERIAL_ERROR_START();
+        SERIAL_ECHOPAIR("tool change to T", (int)tool_index);
+        SERIAL_ECHOLNPAIR(" failed, error ", (int)ret);
+        // going on with the wrong tool would crash into the part
+        if (systemservice.GetCurrentStatus() != SYSTAT_IDLE)
+          systemservice.StopTrigger(TRIGGER_SOURCE_EXCEPTION, SSTP_INVALID_OP_CODE);
+      }
+    }
     // tool_change(
     //   tool_index,
     //   MMM_TO_MMS(parser.linearval('F')),

@@ -22,6 +22,8 @@
 
 #include "../common/debug.h"
 
+#include "../module/toolhead_dualextruder.h"
+#include "../module/toolhead_dualextruder_b.h"
 #include "../module/linear.h"
 #include "../module/enclosure.h"
 #include "../module/toolhead_3dp.h"
@@ -417,7 +419,8 @@ int PowerLossRecovery::SaveEnv(void) {
     }
     // heated bed
     cur_data_.BedTamp = thermalManager.temp_bed.target;
-    cur_data_.active_extruder = actual_extruder;
+    // the recovery only knows head A: 2/3 makes ResumeWork() refuse after a restart
+    cur_data_.active_extruder = dual_extruder_b.IsActive() ? dual_extruder_b.ActiveTool() : actual_extruder;
 
 		if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER && systemservice.tool_changing \
 			  && systemservice.GetBackupCurrentPosition(backup_position, sizeof(backup_position))) {
@@ -507,8 +510,14 @@ void PowerLossRecovery::Resume3DP() {
 	thermalManager.wait_for_hotend(pre_data_.active_extruder, true);
 
   	// recover FAN speed after heating to save time
-	for (int i = 0; i < PP_FAN_COUNT; i++) {
-		printer1->SetFan(i, pre_data_.FanSpeed[i]);
+	if (pre_data_.toolhead == MODULE_TOOLHEAD_DUALEXTRUDER) {
+		printer_dualextruder.SetPartFans(pre_data_.FanSpeed[0], pre_data_.FanSpeed[1], MAX(pre_data_.FanSpeed[0], pre_data_.FanSpeed[1]));
+		printer1->SetFan(2, pre_data_.FanSpeed[2]);
+	}
+	else {
+		for (int i = 0; i < PP_FAN_COUNT; i++) {
+			printer1->SetFan(i, pre_data_.FanSpeed[i]);
+		}
 	}
 
 	if (pre_data_.toolhead == MODULE_TOOLHEAD_DUALEXTRUDER)

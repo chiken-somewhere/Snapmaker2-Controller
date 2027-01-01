@@ -1088,7 +1088,13 @@ extern uint8_t E_ENABLE_ON;
   extern float s_home_offset_3dp2e[XN];
   extern float m_home_offset_3dp2e[XN];
   extern float l_home_offset_3dp2e[XN];
-  extern float l_home_offset_laser[XN];
+  #define LASER_HEAD_TYPES 5    // see enum LaserHeadType
+  extern float s_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float m_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float l_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float s_home_offset_cnc[XN];
+  extern float m_home_offset_cnc[XN];
+  extern float l_home_offset_cnc[XN];
 
   extern bool integration_toolhead;
   extern uint8_t kit_combination_type;
@@ -1101,9 +1107,24 @@ extern uint8_t E_ENABLE_ON;
 #define S_HOME_OFFSET_3DP2E_DEFAULT {-21, -17, 0, 0}
 #define M_HOME_OFFSET_DEFAULT {-15.5, -7, 0, 0}
 #define M_HOME_OFFSET_3DP2E_DEFAULT {-28, -20, 0, 0}
+// Rebuilt A350: the Y modules are mounted the other way round, the endstop is at the front.
+// If enabled, Y0 is at the endstop and Y grows to the back. Disabled: stock coordinates,
+// the endstop is at Y max. The stored settings are converted when this is changed.
+//#define Y_ENDSTOP_AT_FRONT
+#ifdef Y_ENDSTOP_AT_FRONT
+  #define Y_IS_FRONT true
+#else
+  #define Y_IS_FRONT false
+#endif
+#if ENABLED(Y_ENDSTOP_AT_FRONT)
+  #define L_HOME_OFFSET_DEFAULT {-19, 0, 0, 0}
+  #define L_HOME_OFFSET_3DP2E_DEFAULT {-32, 0, 0, 0}
+  #define L_HOME_OFFSET_LASER_DEFAULT {-19, 0, 0, 0}
+#else
 #define L_HOME_OFFSET_DEFAULT {-19, -4, 0, 0}
 #define L_HOME_OFFSET_3DP2E_DEFAULT {-32, -23, 0, 0}
 #define L_HOME_OFFSET_LASER_DEFAULT {-19, -10, 0, 0}  // to fit camera capture
+#endif
 
 // Definition of Extended Components
 #define QUICK_CHANGE_ADAPTER_POS                      (0)

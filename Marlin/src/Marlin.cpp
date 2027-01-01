@@ -223,12 +223,13 @@ millis_t max_inactive_time, // = 0
 #if ENABLED(SW_MACHINE_SIZE)
   // default will keep machine safe
   bool X_DIR = false;
-  bool Y_DIR = false;
+  // also before the machine size is known, the direction pin is set by stepper.init()
+  bool Y_DIR = Y_IS_FRONT;
   bool Z_DIR = false;
   bool B_DIR = true;
   bool E_DIR = false;
   signed char X_HOME_DIR = 1;
-  signed char Y_HOME_DIR = 1;
+  signed char Y_HOME_DIR = Y_IS_FRONT ? -1 : 1;
   signed char Z_HOME_DIR = 1;
   signed char B_HOME_DIR = -1;
   float X_MAX_POS = 150;
@@ -254,7 +255,14 @@ millis_t max_inactive_time, // = 0
   float m_home_offset_3dp2e[XN] = M_HOME_OFFSET_3DP2E_DEFAULT;
   float l_home_offset[XN] = L_HOME_OFFSET_DEFAULT;
   float l_home_offset_3dp2e[XN] = L_HOME_OFFSET_3DP2E_DEFAULT;
-  float l_home_offset_laser[XN] = L_HOME_OFFSET_LASER_DEFAULT;
+  // index: LaserHeadType, defaults are set by reset_homeoffset()
+  static_assert(LASER_HEAD_COUNT == LASER_HEAD_TYPES, "adapt LASER_HEAD_TYPES");
+  float s_home_offset_laser[LASER_HEAD_COUNT][XN];
+  float m_home_offset_laser[LASER_HEAD_COUNT][XN];
+  float l_home_offset_laser[LASER_HEAD_COUNT][XN];
+  float s_home_offset_cnc[XN] = S_HOME_OFFSET_DEFAULT;
+  float m_home_offset_cnc[XN] = M_HOME_OFFSET_DEFAULT;
+  float l_home_offset_cnc[XN] = L_HOME_OFFSET_DEFAULT;
 
   bool integration_toolhead = false;
   uint8_t kit_combination_type = DEFAULT_KIT_COMBINATION_TYPE;
@@ -280,49 +288,61 @@ uint32_t ABL_TEMP_POINTS_Y;
  * ******************************** FUNCTIONS ********************************
  * ***************************************************************************
  */
-void set_homeoffset() {
-  LOOP_XYZ(i) {
-    switch (linear_p->machine_size()) {
-      case MACHINE_SIZE_A150:
-        if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-          home_offset[i] = s_home_offset_3dp2e[i];
-        else
-          home_offset[i] = s_home_offset[i];
-        break;
-      case MACHINE_SIZE_A250:
-        if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-          home_offset[i] = m_home_offset_3dp2e[i];
-        else
-          home_offset[i] = m_home_offset[i];
-        break;
-      case MACHINE_SIZE_A350:
-        if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-          home_offset[i] = l_home_offset_3dp2e[i];
-        else
-          home_offset[i] = l_home_offset[i];
-        break;
-      default:
-        break;
+/**
+ * Home offset of the mounted toolhead for this machine size,
+ * NULL if machine size is still unknown.
+ */
+static float *toolhead_home_offset() {
+  const ToolheadSlot slot = ModuleBase::toolhead_slot();
+  const LaserHeadType laser = ModuleBase::laser_head_type();
+  switch (linear_p->machine_size()) {
+    case MACHINE_SIZE_A150: {
+      float * const t[TOOLHEAD_SLOT_COUNT] = { s_home_offset, s_home_offset_3dp2e, s_home_offset_laser[laser], s_home_offset_cnc };
+      return t[slot];
     }
+    case MACHINE_SIZE_A250: {
+      float * const t[TOOLHEAD_SLOT_COUNT] = { m_home_offset, m_home_offset_3dp2e, m_home_offset_laser[laser], m_home_offset_cnc };
+      return t[slot];
+    }
+    case MACHINE_SIZE_A350: {
+      float * const t[TOOLHEAD_SLOT_COUNT] = { l_home_offset, l_home_offset_3dp2e, l_home_offset_laser[laser], l_home_offset_cnc };
+      return t[slot];
+    }
+    default:
+      return NULL;
   }
 }
 
+// apply the offset of the mounted toolhead
+void set_homeoffset() {
+  const float * const offset = toolhead_home_offset();
+  if (offset) LOOP_XN(i) home_offset[i] = offset[i];
+}
+
+// remember the current offset for the mounted toolhead, M500 will store it
+void store_homeoffset(const uint8_t axis) {
+  float * const offset = toolhead_home_offset();
+  if (offset) offset[axis] = home_offset[axis];
+}
+
 void reset_homeoffset() {
-  float s_home_offset_def[XN] = S_HOME_OFFSET_DEFAULT;
-  float m_home_offset_def[XN] = M_HOME_OFFSET_DEFAULT;
-  float l_home_offset_def[XN] = L_HOME_OFFSET_DEFAULT;
-  // TODO: update default offest for dual-extruder
-  float s_home_offset_3dp2e_def[XN] = S_HOME_OFFSET_3DP2E_DEFAULT;
-  float m_home_offset_3dp2e_def[XN] = M_HOME_OFFSET_3DP2E_DEFAULT;
-  float l_home_offset_3dp2e_def[XN] = L_HOME_OFFSET_3DP2E_DEFAULT;
+  const float s_def[XN] = S_HOME_OFFSET_DEFAULT, s_def_3dp2e[XN] = S_HOME_OFFSET_3DP2E_DEFAULT,
+              m_def[XN] = M_HOME_OFFSET_DEFAULT, m_def_3dp2e[XN] = M_HOME_OFFSET_3DP2E_DEFAULT,
+              l_def[XN] = L_HOME_OFFSET_DEFAULT, l_def_3dp2e[XN] = L_HOME_OFFSET_3DP2E_DEFAULT,
+              l_def_laser[XN] = L_HOME_OFFSET_LASER_DEFAULT;
 
   LOOP_XN(i) {
-    s_home_offset[i] = s_home_offset_def[i];
-    m_home_offset[i] = m_home_offset_def[i];
-    l_home_offset[i] = l_home_offset_def[i];
-    s_home_offset_3dp2e[i] = s_home_offset_3dp2e_def[i];
-    m_home_offset_3dp2e[i] = m_home_offset_3dp2e_def[i];
-    l_home_offset_3dp2e[i] = l_home_offset_3dp2e_def[i];
+    s_home_offset[i] = s_home_offset_cnc[i] = s_def[i];
+    m_home_offset[i] = m_home_offset_cnc[i] = m_def[i];
+    l_home_offset[i] = l_home_offset_cnc[i] = l_def[i];
+    LOOP_L_N(t, LASER_HEAD_COUNT) {
+      s_home_offset_laser[t][i] = s_def[i];
+      m_home_offset_laser[t][i] = m_def[i];
+      l_home_offset_laser[t][i] = l_def_laser[i];
+    }
+    s_home_offset_3dp2e[i] = s_def_3dp2e[i];
+    m_home_offset_3dp2e[i] = m_def_3dp2e[i];
+    l_home_offset_3dp2e[i] = l_def_3dp2e[i];
   }
 
   set_homeoffset();
@@ -1028,8 +1048,8 @@ void setup() {
 
   #if HAS_FILAMENT_SENSOR
     runout.setup();
-    // enable by default
-    runout.enabled = true;
+    // enable by default, settings.load() will restore the stored state
+    runout.reset_enabled();
   #endif
 
   // Extruder Power

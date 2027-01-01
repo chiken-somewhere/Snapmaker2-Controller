@@ -32,6 +32,7 @@
 #include "src/feature/bedlevel/abl/abl.h"
 #include "src/feature/bedlevel/bedlevel.h"
 
+#include "../module/toolhead_dualextruder_b.h"
 #include "../module/toolhead_dualextruder.h"
 
 #define CALIBRATION_PAPER_THICKNESS 0.1
@@ -455,7 +456,7 @@ ErrCode BedLevelService::UpdateLiveZOffset(float offset, uint8_t e/* = 0*/) {
     return E_BUSY;
   }
 
-  if (offset < LIVE_Z_OFFSET_MIN || offset > LIVE_Z_OFFSET_MAX) {
+  if (offset < live_z_min_ || offset > LIVE_Z_OFFSET_MAX) {
     LOG_E("offset is out of range: %.2f\n", offset);
     return E_PARAM;
   }
@@ -465,7 +466,8 @@ ErrCode BedLevelService::UpdateLiveZOffset(float offset, uint8_t e/* = 0*/) {
     return E_PARAM;
   }
 
-  if (e == active_extruder) {
+  // before homing the value is only stored, G28 applies it
+  if (e == active_extruder && !dual_extruder_b.IsActive() && all_axes_homed()) {
     // PauseTrigger(TRIGGER_SOURCE_SC);
     // ResumeTrigger(TRIGGER_SOURCE_SC);
     planner.synchronize();
@@ -530,7 +532,60 @@ void BedLevelService::UnapplyLiveZOffset(uint8_t e) {
 }
 
 
+float BedLevelService::HmiGetLiveZOffset(uint8_t e) {
+  if (e >= EXTRUDERS)
+    return 0;
+  hmi_live_z_[e] = dual_extruder_b.IsActive() ? dual_extruder_b.LiveZ(e) : live_z_offset_[e];
+  hmi_live_z_known_[e] = true;
+  return hmi_live_z_[e];
+}
+
+
+bool BedLevelService::live_z_min(float limit) {
+  if (isnan(limit) || limit < LIVE_Z_OFFSET_FLOOR || limit > 0)
+    return false;
+  for (uint8_t e = 0; e < EXTRUDERS; e++) {
+    if (live_z_offset_[e] < limit || (dual_extruder_b.IsOnline() && dual_extruder_b.LiveZ(e) < limit))
+      return false;
+  }
+  live_z_min_ = limit;
+  return true;
+}
+
+
+ErrCode BedLevelService::HmiSetLiveZOffset(float offset, uint8_t e) {
+  if (e >= EXTRUDERS || offset < LIVE_Z_OFFSET_FLOOR || offset > LIVE_Z_OFFSET_MAX)
+    return E_PARAM;
+  if (dual_extruder_b.IsBusy())
+    return E_BUSY;
+
+  // The screen does not go below its own limit. If the value it shows is already lower,
+  // "down" sends that limit, which would raise the nozzle: only take it as new reference.
+  if (hmi_live_z_known_[e] && hmi_live_z_[e] < LIVE_Z_OFFSET_MIN_SCREEN - 0.0005f &&
+      ABS(offset - LIVE_Z_OFFSET_MIN_SCREEN) < 0.0005f) {
+    hmi_live_z_[e] = offset;
+    return E_SUCCESS;
+  }
+
+  const bool  head_b = dual_extruder_b.IsActive();
+  const float now    = head_b ? dual_extruder_b.LiveZ(e) : live_z_offset_[e];
+  float target = now + offset - (hmi_live_z_known_[e] ? hmi_live_z_[e] : live_z_offset_[e]);
+  target = LROUND(target * 1000) / 1000.0f;
+  LIMIT(target, live_z_min_, LIVE_Z_OFFSET_MAX);
+
+  ErrCode ret = E_SUCCESS;
+  if (ABS(target - now) >= 0.0005f)
+    ret = head_b ? dual_extruder_b.SetLiveZ(e, target) : UpdateLiveZOffset(target, e);
+  if (ret == E_SUCCESS) {
+    hmi_live_z_[e] = offset;
+    hmi_live_z_known_[e] = true;
+  }
+  return ret;
+}
+
+
 void BedLevelService::SaveLiveZOffset() {
+  dual_extruder_b.SaveLiveZ();
   if (live_z_offset_updated_) {
     live_z_offset_updated_ = false;
     settings.save();

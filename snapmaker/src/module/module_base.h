@@ -353,6 +353,31 @@ enum ModuleToolHeadType {
 };
 
 
+/**
+ * Toolhead classes which own their own workspaces (G54-G59) and home offset (M206).
+ * The order is part of the EEPROM layout, only append to it.
+ */
+enum ToolheadSlot : uint8_t {
+  TOOLHEAD_SLOT_3DP,
+  TOOLHEAD_SLOT_DUALEXTRUDER,
+  TOOLHEAD_SLOT_LASER,
+  TOOLHEAD_SLOT_CNC,
+  TOOLHEAD_SLOT_COUNT
+};
+
+/**
+ * Every type of laser head has its own home offset (M206).
+ * The order is part of the EEPROM layout, only append to it.
+ */
+enum LaserHeadType : uint8_t {
+  LASER_HEAD_1_6W,
+  LASER_HEAD_10W,
+  LASER_HEAD_20W,
+  LASER_HEAD_40W,
+  LASER_HEAD_RED_2W,
+  LASER_HEAD_COUNT
+};
+
 typedef uint8_t module_toolhead_kind_t;
 #define MODULE_TOOLHEAD_KIND_FDM      (0x01)
 #define MODULE_TOOLHEAD_KIND_LASER    (0x02)
@@ -374,6 +399,8 @@ class ModuleBase {
 
     static ModuleToolHeadType toolhead() { return toolhead_; }
     static bool IsKindOfToolhead(module_toolhead_kind_t kind_bits);
+    static ToolheadSlot toolhead_slot();
+    static LaserHeadType laser_head_type();   // only if a laser is mounted
 
     static bool lock_marlin_uart() { return lock_marlin_uart_; };
     static LockMarlinUartSource lock_marlin_source() { return lock_marlin_source_; };

@@ -19,6 +19,9 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "can_host.h"
+#include "toolhead_dualextruder.h"
+#include "toolhead_dualextruder_b.h"
+#include "src/module/stepper.h"
 #include "linear.h"
 #include "../common/debug.h"
 #include "../snapmaker.h"
@@ -466,7 +469,53 @@ void CanHost::EventHandler(void *parameter) {
   vTaskDelay(pdMS_TO_TICKS(1000));
 
   // read all mac
-  while (can.Read(CAN_FRAME_EXT_REMOTE, (uint8_t *)&mac, 1)) {
+  // the answers arrive in random order: collect them first, so that of two
+  // dual extruders always the one with the lower id becomes head A
+  uint32_t found[MODULE_SUPPORT_CONNECTED_MAX];
+  int found_total = 0, first_dual = -1, dual_total = 0;
+  while (found_total < MODULE_SUPPORT_CONNECTED_MAX && can.Read(CAN_FRAME_EXT_REMOTE, (uint8_t *)&mac, 1)) {
+    const int n = found_total++;
+    found[n] = mac.val;
+    if (MODULE_GET_DEVICE_ID(mac.val) != MODULE_DEVICE_ID_DUAL_EXTRUDER)
+      continue;
+    dual_total++;
+    if (ToolHeadDualExtruderB::IsHeadB(mac.val))
+      ToolHeadDualExtruderB::head_b_present_ = true;
+    if (first_dual < 0)
+      first_dual = n;
+    else if ((found[n] & MODULE_MAC_ID_MASK) < (found[first_dual] & MODULE_MAC_ID_MASK)) {
+      found[n] = found[first_dual];
+      found[first_dual] = mac.val;
+    }
+  }
+
+  ToolHeadDualExtruderB::heads_found_ = dual_total;
+
+  // default order: the known head B goes last
+  for (int n = first_dual + 1; dual_total > 1 && n < found_total; n++) {
+    if (MODULE_GET_DEVICE_ID(found[n]) == MODULE_DEVICE_ID_DUAL_EXTRUDER &&
+        ToolHeadDualExtruderB::IsHeadB(found[first_dual])) {
+      mac.val = found[n];
+      found[n] = found[first_dual];
+      found[first_dual] = mac.val;
+      break;
+    }
+  }
+
+  // of two heads the one measured on the toolhead port has to become head A
+  for (int n = first_dual; dual_total > 1 && n < found_total; n++) {
+    if (MODULE_GET_DEVICE_ID(found[n]) != MODULE_DEVICE_ID_DUAL_EXTRUDER)
+      continue;
+    mac.val = found[n];
+    if (ToolHeadDualExtruderB::FindPort(mac) == axis_to_port[E_AXIS]) {
+      found[n] = found[first_dual];
+      found[first_dual] = mac.val;
+      break;
+    }
+  }
+
+  for (int n = 0; n < found_total; n++) {
+    mac.val = found[n];
     LOG_I("\nNew Module: 0x%08X\n", mac.val);
     if (InitModules(mac) != E_SUCCESS) {
       LOG_E("failed to init module: %08x: \n", mac.val);
@@ -594,7 +643,9 @@ ErrCode CanHost::InitModules(MAC_t &mac) {
     if (mac.bits.id == mac_[i].bits.id) {
       if (mac_[i].bits.configured) {
         // if yes, just re-bind function id to message id
-        return BindMessageID(mac, i);
+        ret = BindMessageID(mac, i);
+        dual_extruder_b.OnRebind(i);
+        return ret;
       }
       else {
         // if no, just try to configure it again
@@ -610,7 +661,12 @@ ErrCode CanHost::InitModules(MAC_t &mac) {
     if (static_modules[i]->device_id() == device_id) {
       mac.bits.type = MODULE_TYPE_STATIC;
 
-      ret = static_modules[i]->Init(mac, mac_index);
+      // a second dual extruder is not known to Marlin, see toolhead_dualextruder_b.h
+      ModuleBase *module = static_modules[i];
+      if (device_id == MODULE_DEVICE_ID_DUAL_EXTRUDER && printer_dualextruder.IsConfigured())
+        module = &dual_extruder_b;
+
+      ret = module->Init(mac, mac_index);
       if (ret == E_SUCCESS) {
         mac.bits.configured = 1;
       }

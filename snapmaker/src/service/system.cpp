@@ -21,6 +21,8 @@
 #include "../common/config.h"
 #include "../common/debug.h"
 
+#include "../module/toolhead_dualextruder_b.h"
+#include "safety.h"
 #include "../module/linear.h"
 #include "../module/enclosure.h"
 #include "../module/toolhead_3dp.h"
@@ -156,6 +158,8 @@ ErrCode SystemService::PreProcessStop() {
     // if user abort the work, FAN0 will not be closed
     // set target temp to 0 only make FAN1 be closed
     printer1->SetFan(0, 0);
+    dual_extruder_b.HeatersOff();
+    dual_extruder_b.SetPartFan(0);
   }
 
   // diable power panic data
@@ -402,6 +406,10 @@ ErrCode SystemService::ResumeTrigger(TriggerSource source) {
       LOG_E("No filemant!\n");
       fault_flag_ |= FAULT_FLAG_FILAMENT;
       return E_NO_FILAMENT;
+    }
+    if (safety.ResumeBlocked()) {
+      LOG_E("nozzle is still pushed up, cannot resume! (M3101 P0 disables this check)\n");
+      return E_HARDWARE;
     }
     break;
 
@@ -2276,7 +2284,7 @@ ErrCode SystemService::ChangeRuntimeEnv(SSTP_Event_t &event) {
 
   case RENV_TYPE_ZOFFSET:
     LOG_I("set extruder0 live_z_offset: %f\n", param);
-    ret = levelservice.UpdateLiveZOffset(param);
+    ret = levelservice.HmiSetLiveZOffset(param, 0);
     break;
 
   case RENV_TYPE_CNC_POWER:
@@ -2338,7 +2346,7 @@ ErrCode SystemService::ChangeRuntimeEnv(SSTP_Event_t &event) {
 
   case RENV_TYPE_EXTRUDER1_ZOFFSET:
     LOG_I("set extruder1 live_z_offset: %f\n", param);
-    ret = levelservice.UpdateLiveZOffset(param, 1);
+    ret = levelservice.HmiSetLiveZOffset(param, 1);
     break;
 
   case RENV_TYPE_EXTRUDER0_FLOW_RATE:
@@ -2393,9 +2401,9 @@ ErrCode SystemService::GetRuntimeEnv(SSTP_Event_t &event) {
     break;
 
   case RENV_TYPE_ZOFFSET:
-    tmp_i32 = (int)(levelservice.live_z_offset() * 1000);
+    tmp_i32 = (int32_t)LROUND(levelservice.HmiGetLiveZOffset(0) * 1000);
     WORD_TO_PDU_BYTES(buff+1, tmp_i32);
-    LOG_I("live z offset: %.3f\n", levelservice.live_z_offset());
+    LOG_I("live z offset: %d um\n", tmp_i32);
     break;
 
   case RENV_TYPE_CNC_POWER:
@@ -2419,9 +2427,9 @@ ErrCode SystemService::GetRuntimeEnv(SSTP_Event_t &event) {
       buff[0] = E_INVALID_STATE;
       break;
     }
-    tmp_i32 = (int)(levelservice.live_z_offset((uint8_t)1) * 1000);
+    tmp_i32 = (int32_t)LROUND(levelservice.HmiGetLiveZOffset(1) * 1000);
     WORD_TO_PDU_BYTES(buff+1, tmp_i32);
-    LOG_I("live z offset: %.3f\n", levelservice.live_z_offset((uint8_t)1));
+    LOG_I("live z offset: %d um\n", tmp_i32);
     break;
 
   case RENV_TYPE_EXTRUDER0_FLOW_RATE:
@@ -2538,7 +2546,9 @@ ErrCode SystemService::CallbackPostQS(QuickStopSource source) {
   case QS_SOURCE_PAUSE:
 
 
-    if (pause_source_ == TRIGGER_SOURCE_SC) {
+    // the screen did not ask for a pause by exception, but has to know that the print is paused
+    if (pause_source_ == TRIGGER_SOURCE_SC ||
+        (pause_source_ == TRIGGER_SOURCE_EXCEPTION && work_port_ == WORKING_PORT_SC)) {
       // ack HMI
       FinishSystemStatusChange(SYSCTL_OPC_PAUSE, 0);
     }

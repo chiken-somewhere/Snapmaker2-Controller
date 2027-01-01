@@ -21,6 +21,9 @@
  */
 
 #include "../gcode.h"
+#include "../../../../snapmaker/src/snapmaker.h"
+#include "../../../../snapmaker/src/service/system.h"
+#include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 #include "../../module/temperature.h"
 #include "../../module/motion.h"
 #include "../../module/planner.h"
@@ -35,11 +38,84 @@
 #endif
 
 /**
- * M104: Set hot end temperature
+ * M104/M109 for T2/T3, returns false if the command is for T0/T1
+ */
+static bool head_b_heater(const bool wait) {
+  const int8_t tool = dual_extruder_b.ToolFromCommand();
+  if (tool < 0) return false;
+  const uint8_t side = tool - 2;
+
+  const bool no_wait_for_cooling = parser.seenval('S');
+  if (!no_wait_for_cooling && !(wait && parser.seenval('R'))) return true;
+
+  const int16_t temp = parser.value_celsius();
+  const ErrCode ret = dual_extruder_b.SetHeater(MIN(temp, DUAL_B_MAX_PRINT_TEMP), side, true);
+  if (ret != E_SUCCESS) {
+    SERIAL_ERROR_START();
+    SERIAL_ECHOPAIR("cannot heat T", (int)tool);
+    SERIAL_ECHOLNPAIR(", error ", (int)ret);
+    if (systemservice.GetCurrentStatus() != SYSTAT_IDLE)
+      systemservice.StopTrigger(TRIGGER_SOURCE_EXCEPTION, SSTP_INVALID_OP_CODE);
+    return true;
+  }
+  if (!wait) return true;
+
+  #if ENABLED(PRINTJOB_TIMER_AUTOSTART)
+    if (temp > (EXTRUDE_MINTEMP) / 2) print_job_timer.start();
+  #endif
+
+  const float window = MAX(1, parser.intval('C', TEMP_WINDOW));
+  const uint32_t residency = parser.ulongval('W', TEMP_RESIDENCY_TIME) * 1000UL;
+  uint32_t stable_since = 0, next_print = 0;
+
+  wait_for_heatup = true;
+  xEventGroupSetBits(sm2_handle->event_group, EVENT_GROUP_WAIT_FOR_HEATING);
+  while (wait_for_heatup) {
+    const int16_t target = dual_extruder_b.Target(side);
+    const float   now_c  = dual_extruder_b.Temp(side);
+    const uint32_t now   = millis();
+    if (target == 0) break;                                      // switched off or fault
+    if (no_wait_for_cooling && now_c >= target) break;
+    if (ABS(target - now_c) < window) {
+      if (!stable_since) stable_since = now | 1;
+      if (now - stable_since >= residency) break;
+    }
+    else
+      stable_since = 0;
+
+    if (ELAPSED(now, next_print)) {
+      next_print = now + 1000UL;
+      thermalManager.print_heater_states(active_extruder);
+      SERIAL_EOL();
+    }
+    idle();
+    gcode.reset_stepper_timeout();
+  }
+  xEventGroupClearBits(sm2_handle->event_group, EVENT_GROUP_WAIT_FOR_HEATING);
+  return true;
+}
+
+/**
+ * M104: Set hot end temperature. S0 without T switches all nozzles off
  */
 void GcodeSuite::M104() {
 
   if (DEBUGGING(DRYRUN)) return;
+
+  // M104 S0 without T: all nozzles off (T0..T3), the bed is not changed
+  if (!parser.seen('T') && parser.seenval('S') && parser.value_celsius() <= 0) {
+    HOTEND_LOOP() thermalManager.setTargetHotend(0, e);
+    dual_extruder_b.HeatersOff();
+    #if ENABLED(PRINTJOB_TIMER_AUTOSTART)
+      print_job_timer.stop();
+    #endif
+    #if ENABLED(AUTOTEMP)
+      planner.autotemp_M104_M109();
+    #endif
+    return;
+  }
+
+  if (head_b_heater(false)) return;
 
   #if ENABLED(MIXING_EXTRUDER) && MIXING_VIRTUAL_TOOLS > 1
     constexpr int8_t target_extruder = 0;
@@ -86,6 +162,7 @@ void GcodeSuite::M104() {
 void GcodeSuite::M109() {
 
   if (DEBUGGING(DRYRUN)) return;
+  if (head_b_heater(true)) return;
 
   #if ENABLED(MIXING_EXTRUDER) && MIXING_VIRTUAL_TOOLS > 1
     constexpr int8_t target_extruder = 0;

@@ -95,11 +95,25 @@ static void LinearCallbackEndstopX1(CanStdDataFrame_t &cmd) {
 }
 
 
+static void SetYDirection() {
+  #if ENABLED(Y_ENDSTOP_AT_FRONT)
+    Y_HOME_DIR = -1;
+    Y_DIR = true;
+  #else
+    Y_HOME_DIR = 1;
+    Y_DIR = false;
+  #endif
+}
+
+
+// only the bit which belongs to Y_HOME_DIR is evaluated
 static void LinearCallbackEndstopY1(CanStdDataFrame_t &cmd) {
+  linear_p->SetEndstopBit(Y_MIN, cmd.data[0]);
   linear_p->SetEndstopBit(Y_MAX, cmd.data[0]);
 }
 
 static void LinearCallbackEndstopY2(CanStdDataFrame_t &cmd) {
+  linear_p->SetEndstopBit(Y_MIN, cmd.data[0]);
   linear_p->SetEndstopBit(Y_MAX, cmd.data[0]);
 }
 
@@ -352,15 +366,13 @@ MachineSize Linear::UpdateMachineSize() {
         length_[LINEAR_AXIS_Z1] < 200) {
       X_HOME_DIR = 1;
       X_DIR = false;
-      Y_HOME_DIR = 1;
-      Y_DIR = false;
+      SetYDirection();
       Z_HOME_DIR = 1;
       Z_DIR = false;
     } else {
       X_HOME_DIR = -1;
       X_DIR = true;
-      Y_HOME_DIR = 1;
-      Y_DIR = false;
+      SetYDirection();
       Z_HOME_DIR = 1;
       Z_DIR = false;
     }
@@ -377,8 +389,7 @@ MachineSize Linear::UpdateMachineSize() {
     // Z_MAX_POS = 150;
     X_HOME_DIR = 1;
     X_DIR = false;
-    Y_HOME_DIR = 1;
-    Y_DIR = false;
+    SetYDirection();
     Z_HOME_DIR = 1;
     Z_DIR = false;
 
@@ -420,8 +431,7 @@ MachineSize Linear::UpdateMachineSize() {
     // Z_MAX_POS = 235;
     X_HOME_DIR = -1;
     X_DIR = true;
-    Y_HOME_DIR = 1;
-    Y_DIR = false;
+    SetYDirection();
     Z_HOME_DIR = 1;
     Z_DIR = false;
 
@@ -463,8 +473,7 @@ MachineSize Linear::UpdateMachineSize() {
     // Z_MAX_POS = 334;
     X_HOME_DIR = -1;
     X_DIR = true;
-    Y_HOME_DIR = 1;
-    Y_DIR = false;
+    SetYDirection();
     Z_HOME_DIR = 1;
     Z_DIR = false;
 
@@ -538,12 +547,6 @@ void Linear::UpdateMachinePosition(void) {
       Y_MAX_POS = 165;
       Z_MAX_POS = 150;
       if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER) {
-        LOOP_XN(i) {
-          // #define S_HOME_OFFSET_3DP2E_DEFAULT {-21, -17, 0, 0}
-          home_offset[i] = s_home_offset_3dp2e[i];
-          update_workspace_offset((AxisEnum)i);
-        }
-
         X_DEF_SIZE = 146;
         Y_DEF_SIZE = 148;
         Z_DEF_SIZE = 145;
@@ -552,10 +555,6 @@ void Linear::UpdateMachinePosition(void) {
         MAGNET_Y_SPAN = 118;  // Y_DEF_SIZE - 30
       }
       else {
-        LOOP_XN(i) {
-          home_offset[i] = s_home_offset[i];
-          update_workspace_offset((AxisEnum)i);
-        }
         X_DEF_SIZE = 160;
         Y_DEF_SIZE = 160;
         Z_DEF_SIZE = 145;
@@ -572,10 +571,6 @@ void Linear::UpdateMachinePosition(void) {
 
       if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER) {
         // #define M_HOME_OFFSET_3DP2E_DEFAULT {-28, -20, 0, 0}
-        LOOP_XN(i) {
-          home_offset[i] = m_home_offset_3dp2e[i];
-          update_workspace_offset((AxisEnum)i);
-        }
         X_DEF_SIZE = 232;
         Y_DEF_SIZE = 240;
         Z_DEF_SIZE = 235;                 // unused currently
@@ -584,10 +579,6 @@ void Linear::UpdateMachinePosition(void) {
         MAGNET_Y_SPAN = 205;
       }
       else {
-        LOOP_XN(i) {
-          home_offset[i] = m_home_offset[i];
-          update_workspace_offset((AxisEnum)i);
-        }
         X_DEF_SIZE = 230;
         Y_DEF_SIZE = 250;
         Z_DEF_SIZE = 235;                 // unused currently
@@ -600,31 +591,27 @@ void Linear::UpdateMachinePosition(void) {
     case MACHINE_SIZE_A350:
       X_MAX_POS = 358;
       Y_MAX_POS = 358;
-      Z_MAX_POS = 334;
+      Z_MAX_POS = 358;    // stock: 334, rebuilt machine with 4 Z modules
 
       if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER) {
-        LOOP_XN(i) {
-          home_offset[i] = l_home_offset_3dp2e[i];
-          update_workspace_offset((AxisEnum)i);
-        }
-
         X_DEF_SIZE = 320;
         Y_DEF_SIZE = 340;
         Z_DEF_SIZE = 290; // unused & spec is lager than actual size.  334 - 6 = 328?
 
         MAGNET_X_SPAN = 280;
-        MAGNET_Y_SPAN = 300;
+        #if ENABLED(Y_ENDSTOP_AT_FRONT)
+          // The proximity switch sits 26.1 mm behind the nozzle: with a home offset of 0
+          // the first row must be further back, otherwise the nozzle would have to go below Y0
+          MAGNET_Y_SPAN = 280;    // rows from Y30 to Y310
+        #else
+          MAGNET_Y_SPAN = 300;
+        #endif
       }
       else if (ModuleBase::toolhead() == MODULE_TOOLHEAD_LASER ||
                ModuleBase::toolhead() == MODULE_TOOLHEAD_LASER_10W || \
                ModuleBase::toolhead() == MODULE_TOOLHEAD_LASER_20W || \
                ModuleBase::toolhead() == MODULE_TOOLHEAD_LASER_40W || \
                ModuleBase::toolhead() == MODULE_TOOLHEAD_LASER_RED_2W) {
-        LOOP_XN(i) {
-          home_offset[i] = l_home_offset_laser[i];
-          update_workspace_offset((AxisEnum)i);
-        }
-
         X_DEF_SIZE = 320;
         Y_DEF_SIZE = 352;
         Z_DEF_SIZE = 330;
@@ -636,10 +623,6 @@ void Linear::UpdateMachinePosition(void) {
         MAGNET_Y_SPAN = 304;
       }
       else {
-        LOOP_XN(i) {
-          home_offset[i] = l_home_offset[i];
-          update_workspace_offset((AxisEnum)i);
-        }
         X_DEF_SIZE = 320;
         Y_DEF_SIZE = 352;
         Z_DEF_SIZE = 330; // unused & spec is lager than actual size.  334 - 6 = 328?
@@ -675,6 +658,8 @@ void Linear::UpdateMachinePosition(void) {
   }
 
   LOG_I("X_MAX_POS: %f, Y_MAX_POS: %f, Z_MAX_POS: %f\n", X_MAX_POS, Y_MAX_POS, Z_MAX_POS);
+  // every toolhead class has its own home offset
+  set_homeoffset();
   LOOP_XN(i) update_workspace_offset((AxisEnum)i);
   UpdateMachineDefines();
 }

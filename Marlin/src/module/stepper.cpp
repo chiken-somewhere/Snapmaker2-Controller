@@ -2198,6 +2198,7 @@ int8_t y_step_pin, y_dir_pin, y_enable_pin;
 int8_t z_step_pin, z_dir_pin, z_enable_pin;
 int8_t b_step_pin, b_dir_pin, b_enable_pin;
 int8_t e0_step_pin, e0_dir_pin, e0_enable_pin;
+volatile int8_t e_dir_side = -1;
 
 void Stepper::StepperPinRemap() {
   uint8_t port_to_pin[][STEPPER_PIN_COUNT] = PORT_TO_STEP_PIN;

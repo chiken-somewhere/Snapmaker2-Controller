@@ -32,6 +32,7 @@
 #include "rotary_module.h"
 #include "toolhead_3dp.h"
 #include "toolhead_dualextruder.h"
+#include "toolhead_dualextruder_b.h"
 #include "toolhead_cnc.h"
 #include "toolhead_laser.h"
 #include "purifier.h"
@@ -42,6 +43,7 @@
 #include "src/inc/MarlinConfig.h"
 #include "src/feature/bedlevel/abl/abl.h"
 #include "src/module/configuration_store.h"
+#include "src/gcode/gcode.h"
 #include HAL_PATH(src/HAL, HAL.h)
 
 ModuleBase *static_modules[] = {
@@ -207,12 +209,14 @@ ErrCode ModuleBase::InitModule8p(MAC_t &mac, int dir_pin, uint8_t index) {
 
   // didn't get ack from module
   if (canhost.SendExtCmdSync(cmd, 500) != E_SUCCESS) {
+    WRITE(dir_pin, LOW);
     LOG_E("InitModule8p error: 0x%08x, %u\n", mac.val, E_HARDWARE);
     return E_HARDWARE;
   }
 
   // module didn;t detect HIGH in dir pin
   if (cmd.data[MODULE_EXT_CMD_INDEX_DATA] != 1) {
+    WRITE(dir_pin, LOW);
     LOG_E("InitModule8p error: 0x%08x, %u\n", mac.val, E_INVALID_STATE);
     return E_INVALID_STATE;
   }
@@ -244,6 +248,37 @@ bool ModuleBase::IsKindOfToolhead(module_toolhead_kind_t kind_bits) {
   }
 
   return false;
+}
+
+ToolheadSlot ModuleBase::toolhead_slot() {
+  switch (toolhead_) {
+    case MODULE_TOOLHEAD_DUALEXTRUDER:
+      return TOOLHEAD_SLOT_DUALEXTRUDER;
+
+    case MODULE_TOOLHEAD_LASER:
+    case MODULE_TOOLHEAD_LASER_10W:
+    case MODULE_TOOLHEAD_LASER_20W:
+    case MODULE_TOOLHEAD_LASER_40W:
+    case MODULE_TOOLHEAD_LASER_RED_2W:
+      return TOOLHEAD_SLOT_LASER;
+
+    case MODULE_TOOLHEAD_CNC:
+    case MODULE_TOOLHEAD_CNC_200W:
+      return TOOLHEAD_SLOT_CNC;
+
+    default:
+      return TOOLHEAD_SLOT_3DP;
+  }
+}
+
+LaserHeadType ModuleBase::laser_head_type() {
+  switch (toolhead_) {
+    case MODULE_TOOLHEAD_LASER_10W:    return LASER_HEAD_10W;
+    case MODULE_TOOLHEAD_LASER_20W:    return LASER_HEAD_20W;
+    case MODULE_TOOLHEAD_LASER_40W:    return LASER_HEAD_40W;
+    case MODULE_TOOLHEAD_LASER_RED_2W: return LASER_HEAD_RED_2W;
+    default:                           return LASER_HEAD_1_6W;
+  }
 }
 
 void ModuleBase::LockMarlinUart(LockMarlinUartSource source) {
@@ -347,6 +382,7 @@ void ModuleBase::SetToolhead(ModuleToolHeadType toolhead) {
   }
 
   toolhead_ = toolhead;
+  gcode.select_toolhead_workspaces(toolhead_slot());
   set_min_planner_speed();
   if (need_saved)
     settings.save();
@@ -360,6 +396,7 @@ void ModuleBase::StaticProcess() {
   purifier.Process();
   printer_single.Process();
   printer_dualextruder.Process();
+  dual_extruder_b.Process();
   laser_10w.Process();
   laser_20w.Process();
   laser_40w.Process();

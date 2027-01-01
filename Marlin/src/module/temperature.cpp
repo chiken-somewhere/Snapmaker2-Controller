@@ -25,6 +25,7 @@
  */
 
 #include "temperature.h"
+#include "../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 #include "endstops.h"
 #include "ft_motion.h"
 
@@ -2157,6 +2158,7 @@ void Temperature::disable_all_heaters() {
   #endif
 
   HOTEND_LOOP() setTargetHotend(0, e);
+  dual_extruder_b.HeatersOff();
 
   #if HAS_HEATED_BED
     setTargetBed(0);
@@ -3160,6 +3162,13 @@ void Temperature::isr() {
         , e
       );
     #endif
+    if (dual_extruder_b.IsOnline()) {
+      for (uint8_t side = 0; side < 2; side++) {
+        SERIAL_ECHOPAIR(" T", (int)side + 2);
+        SERIAL_ECHOPAIR(":", dual_extruder_b.Temp(side));
+        SERIAL_ECHOPAIR(" /", (int)dual_extruder_b.Target(side));
+      }
+    }
     SERIAL_ECHOPGM(" @:");
     SERIAL_ECHO(getHeaterPower(target_extruder));
     #if HAS_HEATED_BED

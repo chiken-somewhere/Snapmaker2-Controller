@@ -33,7 +33,35 @@
 
 #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
   #include "../../../../snapmaker/src/module/toolhead_dualextruder.h"
+  #include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
+  #include "../../../../snapmaker/src/service/bed_level.h"
 #endif
+
+// all nozzles, relative to T0, T2/T3 only with a second dual extruder
+static void report_all_offsets() {
+  SERIAL_ECHO_MSG(MSG_HOTEND_OFFSET);
+  const uint8_t count = dual_extruder_b.IsOnline() ? 4 : HOTENDS;
+  for (uint8_t t = 0; t < count; t++) {
+    const bool b = t >= 2;
+    SERIAL_ECHOPAIR("  T", (int)t);
+    SERIAL_ECHOPAIR(" X", b ? dual_extruder_b.Offset(t, X_AXIS) : hotend_offset[X_AXIS][t]);
+    SERIAL_ECHOPAIR(" Y", b ? dual_extruder_b.Offset(t, Y_AXIS) : hotend_offset[Y_AXIS][t]);
+    SERIAL_ECHOPAIR_F(" Z", b ? dual_extruder_b.Offset(t, Z_AXIS) : hotend_offset[Z_AXIS][t], 3);
+    SERIAL_ECHOLNPAIR("  live Z ", b ? dual_extruder_b.LiveZ(t - 2) : levelservice.live_z_offset(t));
+  }
+}
+
+// L: live Z offset of one nozzle, like the menu on the touchscreen. Stored by M500
+static void set_live_z(const uint8_t tool) {
+  const float value = parser.value_linear_units();
+  const float now   = tool >= 2 ? dual_extruder_b.LiveZ(tool - 2) : levelservice.live_z_offset(tool);
+  if (ABS(value - now) < 0.0005f) return;
+  const ErrCode ret = tool >= 2 ? dual_extruder_b.SetLiveZ(tool - 2, value) : levelservice.UpdateLiveZOffset(value, tool);
+  if (ret == E_SUCCESS) return;
+  SERIAL_ERROR_START();
+  SERIAL_ECHOPAIR("live Z not accepted, allowed ", levelservice.live_z_min());
+  SERIAL_ECHOLNPAIR(" to ", LIVE_Z_OFFSET_MAX);
+}
 
 /**
  * M218 - set hotend offset (in linear units)
@@ -42,8 +70,29 @@
  *   X<xoffset>
  *   Y<yoffset>
  *   Z<zoffset>
+ *   L<live Z offset>
  */
 void GcodeSuite::M218() {
+
+  // T2: stored by M500. T3: stored in head B at once
+  if ((parser.seenval('T') || parser.seenval('L')) && dual_extruder_b.ToolFromCommand() >= 2) {
+    const uint8_t tool = dual_extruder_b.ToolFromCommand();
+    if (dual_extruder_b.IsActive() && parser.seen("XYZ")) {
+      SERIAL_ECHOLNPGM("select T0 before changing the offsets of T2/T3");
+      return;
+    }
+    LOOP_XYZ(i) {
+      if (parser.seenval(axis_codes[i]) &&
+          dual_extruder_b.SetOffset(tool, i, parser.value_linear_units()) != E_SUCCESS) {
+        SERIAL_ECHOPGM("offset not accepted: ");
+        SERIAL_CHAR(axis_codes[i]);
+        SERIAL_EOL();
+      }
+    }
+    if (parser.seenval('L')) set_live_z(tool);
+    report_all_offsets();
+    return;
+  }
 
   const int8_t target_extruder = get_target_extruder_from_command();
   if (target_extruder < 0) return;
@@ -64,19 +113,9 @@ void GcodeSuite::M218() {
       printer1->ModuleCtrlSaveHotendOffset(hotend_offset[Z_AXIS][1], Z_AXIS);
   }
 
-  if (!parser.seen("XYZ")) {
-    SERIAL_ECHO_START();
-    SERIAL_ECHOPGM(MSG_HOTEND_OFFSET);
-    HOTEND_LOOP() {
-      SERIAL_CHAR(' ');
-      SERIAL_ECHO(hotend_offset[X_AXIS][e]);
-      SERIAL_CHAR(',');
-      SERIAL_ECHO(hotend_offset[Y_AXIS][e]);
-      SERIAL_CHAR(',');
-      SERIAL_ECHO_F(hotend_offset[Z_AXIS][e], 3);
-    }
-    SERIAL_EOL();
-  }
+  if (parser.seenval('L')) set_live_z(target_extruder);
+
+  report_all_offsets();
 
   #if ENABLED(DELTA)
     if (target_extruder == active_extruder)

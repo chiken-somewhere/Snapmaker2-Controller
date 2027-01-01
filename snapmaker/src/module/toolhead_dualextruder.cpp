@@ -33,6 +33,10 @@
 #include "../../../Marlin/src/module/temperature.h"
 #include "../../../Marlin/src/feature/bedlevel/bedlevel.h"
 #include "../../../Marlin/src/module/tool_change.h"
+#include "../../../Marlin/src/module/stepper.h"
+#include "toolhead_dualextruder_b.h"
+#include "../service/safety.h"
+#include "src/feature/runout.h"
 
 #define USE_FDM_INTERRUPT_LOG
 
@@ -98,9 +102,9 @@ ErrCode ToolHeadDualExtruder::Init(MAC_t &mac, uint8_t mac_index) {
   message_id_t  message_id[50];
   CanStdCmdCallback_t cb = NULL;
 
-  ret = ModuleBase::InitModule8p(mac, E0_DIR_PIN, 0);
-  if (ret != E_SUCCESS)
-    return ret;
+  const uint8_t port = ToolHeadDualExtruderB::FindPortOrAssume(mac, ToolHeadDualExtruderB::AssumedPortA(mac));
+  if (port == PORT_8PIN_INVALID)
+    return E_INVALID_STATE;
 
   LOG_I("\tGot toolhead dualextruder!\n");
 
@@ -187,6 +191,7 @@ ErrCode ToolHeadDualExtruder::Init(MAC_t &mac, uint8_t mac_index) {
   }
 
   E_ENABLE_ON = 1;
+  ToolHeadDualExtruderB::SetPortA(port);
   IOInit();
   mac_index_ = mac_index;
   UpdateEAxisStepsPerUnit(MODULE_TOOLHEAD_DUALEXTRUDER);
@@ -344,13 +349,7 @@ void ToolHeadDualExtruder::ReportHotendType(uint8_t *data) {
 }
 
 void ToolHeadDualExtruder::ReportExtruderInfo(uint8_t *data) {
-  uint8_t extruder_state = data[0];
-
-  if (extruder_state) {
-    systemservice.ThrowException(EHOST_EXECUTOR, ETYPE_3DP2E_EXTRUDER_MISMATCH);
-  } else {
-    systemservice.ClearException(EHOST_EXECUTOR, ETYPE_3DP2E_EXTRUDER_MISMATCH);
-  }
+  safety.OnNozzleState(0, data[0] != 0);
 }
 
 void ToolHeadDualExtruder::ReportHotendOffset(uint8_t *data) {
@@ -451,6 +450,21 @@ ErrCode ToolHeadDualExtruder::ModuleCtrlProximitySwitchPower(uint8_t state) {
   return ret;
 }
 
+// Left and right part fan. Module firmware from v1.13.20 on drives them separately, all
+// others ignore the additional bytes and set both to last_speed.
+ErrCode ToolHeadDualExtruder::SetPartFans(uint8_t left, uint8_t right, uint8_t last_speed) {
+  CanStdFuncCmd_t cmd;
+  uint8_t buffer[CAN_FRAME_SIZE] = {0, last_speed, PART_FAN_SPLIT_MARK, left, right};
+  cmd.id     = MODULE_FUNC_SET_FAN1;
+  cmd.data   = buffer;
+  cmd.length = 5;
+  fan_speed_[0] = left;
+  fan_speed_[1] = right;
+  LOG_I("part fans: %d, %d\n", left, right);
+  return canhost.SendStdCmd(cmd, 0);
+}
+
+// index 0 or 1: both part fans, see SetPartFans()
 ErrCode ToolHeadDualExtruder::SetFan(uint8_t fan_index, uint8_t speed, uint8_t delay_time /* =0 */) {
   CanStdFuncCmd_t cmd;
   uint8_t buffer[CAN_FRAME_SIZE];
@@ -646,6 +660,7 @@ ErrCode ToolHeadDualExtruder::ModuleCtrlRightExtruderMove(move_type_e type, floa
       scaled_dest = (int32_t)(destination * 1000);
       WORD_TO_PDU_BYTES_INDEX_MOVE(buffer, scaled_dest, index);
     case GO_HOME:
+      safety.ForgetNozzleState(0);
       ret = canhost.SendStdCmdSync(cmd, 20000);
       break;
     case MOVE_ASYNC:
@@ -675,6 +690,8 @@ ErrCode ToolHeadDualExtruder::ModuleCtrlToolChange(uint8_t new_extruder) {
   uint8_t index = 0;
   ErrCode ret = E_SUCCESS;
 
+  safety.ForgetNozzleState(0);
+
   buffer[index++] = new_extruder;
   cmd.id          = MODULE_FUNC_SWITCH_EXTRUDER;
   cmd.data        = buffer;
@@ -693,6 +710,8 @@ ErrCode ToolHeadDualExtruder::ModuleCtrlSetExtruderChecking(bool on_off) {
 
   #define EXTRUDER_CHECKING_IDLE    (1)
   #define EXTRUDER_CHECKING_ENABLE  (0)
+
+  if (!on_off) safety.ForgetNozzleState(0);
 
   buffer[0]     = on_off? EXTRUDER_CHECKING_ENABLE : EXTRUDER_CHECKING_IDLE;
   cmd.id          = MODULE_SET_EXTRUDER_CHECK;
@@ -777,6 +796,8 @@ bool ToolHeadDualExtruder::probe_state(probe_sensor_t sensor) {
 }
 
 bool ToolHeadDualExtruder::filament_state() {
+  if (dual_extruder_b.IsActive())
+    return dual_extruder_b.FilamentPresent();
   return (bool)(filament_state_ & (1<<active_extruder));
 }
 
@@ -961,8 +982,9 @@ ErrCode ToolHeadDualExtruder::HmiGetFilamentState(SSTP_Event_t &event) {
   uint8_t buf[2];
   uint8_t index = 0;
 
-  buf[index++] = (uint8_t)(!filament_state(0));
-  buf[index++] = (uint8_t)(!filament_state(1));
+  // report disabled sensors as loaded, or screen may complain about them
+  buf[index++] = (uint8_t)(runout.is_tool_enabled(0) && !filament_state(0));
+  buf[index++] = (uint8_t)(runout.is_tool_enabled(1) && !filament_state(1));
 
   event.data   = buf;
   event.length = index;
@@ -1022,6 +1044,18 @@ ErrCode ToolHeadDualExtruder::HmiRequestToolChange(SSTP_Event_t &event) {
 ErrCode ToolHeadDualExtruder::HmiSetFanSpeed(SSTP_Event_t &event) {
   if (event.length != 2 || event.data[0] > 2) {
     return E_PARAM;
+  }
+
+  // the touchscreen only knows one head: part fans of the selected one
+  uint8_t speeds[3];
+  if (dual_extruder_b.IsActive() && event.data[0] < 2) {
+    dual_extruder_b.SetPartFan(event.data[1]);
+    speeds[0] = dual_extruder_b.PartFan(0);
+    speeds[1] = dual_extruder_b.PartFan(1);
+    speeds[2] = fan_speed_[2];
+    event.data = speeds;
+    event.length = 3;
+    return hmi.Send(event);
   }
 
   SetFan(event.data[0], event.data[1]);

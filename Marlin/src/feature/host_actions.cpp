@@ -129,7 +129,7 @@ void host_action(const char * const pstr, const bool eol) {
         else if (response == 1) {
           #if HAS_FILAMENT_SENSOR
             if (runout.filament_ran_out) {
-              runout.enabled = false;
+              runout.set_enabled(active_extruder, false);
               runout.reset();
             }
           #endif

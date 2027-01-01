@@ -46,9 +46,27 @@
 
 //#define FILAMENT_RUNOUT_SENSOR_DEBUG
 
+extern volatile bool head_b_active;   // T2/T3 is selected
+
 class FilamentMonitorBase {
   public:
-    static bool enabled, filament_ran_out;
+    static bool filament_ran_out;
+    // set by M600 to pause although detection of this nozzle is disabled
+    static volatile bool pause_requested;
+    // Bit n = detection of nozzle n is enabled. [0] single extruder, [1] dual extruder
+    static uint8_t enabled_mask[2];
+
+    static inline uint8_t& toolhead_mask() {
+      return enabled_mask[ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER ? 1 : 0];
+    }
+    // tool 0-3, T2/T3 are the nozzles of the second dual extruder
+    static inline bool is_tool_enabled(const uint8_t t) { return TEST(toolhead_mask(), t); }
+    static inline void set_tool_enabled(const uint8_t t, const bool on) { SET_BIT_TO(toolhead_mask(), t, on); }
+    // extruder 0-1 of the selected head
+    static inline uint8_t tool_of(const uint8_t e) { return head_b_active ? e + 2 : e; }
+    static inline bool is_enabled(const uint8_t e) { return is_tool_enabled(tool_of(e)); }
+    static inline void set_enabled(const uint8_t e, const bool on) { set_tool_enabled(tool_of(e), on); }
+    static inline void reset_enabled() { enabled_mask[0] = enabled_mask[1] = 0xFF; }
     static millis_t ranout_timer;
 
     #if ENABLED(HOST_ACTION_COMMANDS)
@@ -88,7 +106,7 @@ class TFilamentMonitor : public FilamentMonitorBase {
     // Handle a block completion. RunoutResponseDelayed uses this to
     // add up the length of filament moved while the filament is out.
     static inline void block_completed(const block_t* const b) {
-      if (enabled) {
+      if (is_enabled(b->extruder)) {
         response.block_completed(b);
         sensor.block_completed(b);
       }
@@ -97,7 +115,15 @@ class TFilamentMonitor : public FilamentMonitorBase {
     // Give the response a chance to update its counter.
     static inline void run() {
       uint32_t fault = systemservice.GetFaultFlag();
-      if (enabled && !filament_ran_out && systemservice.GetCurrentStatus() == SYSTAT_WORK) {
+      if (pause_requested) {
+        pause_requested = false;
+        if (!filament_ran_out && systemservice.GetCurrentStatus() == SYSTAT_WORK) {
+          filament_ran_out = true;
+          event_filament_runout();
+          return;
+        }
+      }
+      if (is_enabled(active_extruder) && !filament_ran_out && systemservice.GetCurrentStatus() == SYSTAT_WORK) {
         #if FILAMENT_RUNOUT_DISTANCE_MM > 0
           cli(); // Prevent RunoutResponseDelayed::block_completed from accumulating here
         #endif
@@ -112,7 +138,7 @@ class TFilamentMonitor : public FilamentMonitorBase {
           event_filament_runout();
         }
       }
-      else if (enabled && (fault&FAULT_FLAG_FILAMENT)) {
+      else if (fault&FAULT_FLAG_FILAMENT) { // a disabled nozzle counts as loaded, see is_filament_runout()
         if (is_filament_runout())
           ranout_timer = millis() + 1000;
         else {
@@ -131,12 +157,12 @@ class TFilamentMonitor : public FilamentMonitorBase {
     // return true -> no filament
     // return false -> filament is exist
     static bool is_filament_runout() {
-      if (enabled) {
+      if (is_enabled(active_extruder)) {
         printer1->GetFilamentState();
         return sensor.poll_runout_states();
       }
       else
-        return enabled;
+        return false;
     }
 };
 

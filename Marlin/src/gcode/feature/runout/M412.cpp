@@ -25,12 +25,31 @@
 #if HAS_FILAMENT_SENSOR
 
 #include "../../gcode.h"
+#include "../../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 #include "../../../feature/runout.h"
 
 /**
  * M412: Enable / Disable filament runout detection
+ *
+ *  S<bool>  - Enable / disable detection
+ *  T<index> - Only for this nozzle (T2/T3: second dual extruder), all nozzles if omitted
+ *  R        - Reset the detection
+ *
+ *  Without S / R / H report the state. Store it with M500.
  */
 void GcodeSuite::M412() {
+  const uint8_t nozzles = ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER ? (dual_extruder_b.IsOnline() ? 4 : EXTRUDERS) : 1;
+
+  int8_t e = -1;
+  if (parser.seen('T')) {
+    const int t = parser.has_value() ? parser.value_int() : -1;
+    if (!WITHIN(t, 0, nozzles - 1)) {
+      SERIAL_ERROR_MSG("M412 invalid nozzle");
+      return;
+    }
+    e = t;
+  }
+
   if (parser.seen("RS"
     #if ENABLED(HOST_ACTION_COMMANDS)
       "H"
@@ -40,23 +59,21 @@ void GcodeSuite::M412() {
       if (parser.seen('H')) runout.host_handling = parser.value_bool();
     #endif
     const bool seenR = parser.seen('R'), seenS = parser.seen('S');
-    if (seenR || seenS) runout.reset();
-    // if user disable runout checking, clear execption
     if (seenS) {
-      if (!parser.value_bool()) {
-        if (runout.enabled) {
-          systemservice.ClearExceptionByFaultFlag(FAULT_FLAG_FILAMENT);
-          runout.enabled = false;
-        }
-      }
-      else
-        runout.enabled = true;
+      const bool on = parser.value_bool();
+      LOOP_L_N(i, nozzles) if (e < 0 || e == i) runout.set_tool_enabled(i, on);
+      // if user disable runout checking of the active nozzle, clear exception
+      if (!runout.is_enabled(active_extruder))
+        systemservice.ClearExceptionByFaultFlag(FAULT_FLAG_FILAMENT);
     }
+    if (seenR || seenS) runout.reset();
   }
   else {
-    SERIAL_ECHO_START();
-    SERIAL_ECHOPGM("Filament runout ");
-    serialprintln_onoff(runout.enabled);
+    LOOP_L_N(i, nozzles) if (e < 0 || e == i) {
+      SERIAL_ECHO_START();
+      SERIAL_ECHOPAIR("Filament runout T", int(i), " ");
+      serialprintln_onoff(runout.is_tool_enabled(i));
+    }
   }
 }
 

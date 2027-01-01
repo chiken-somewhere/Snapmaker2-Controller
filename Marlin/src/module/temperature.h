@@ -268,6 +268,10 @@ typedef struct { int16_t raw_min, raw_max; } raw_range_t;
 typedef struct { int16_t mintemp, maxtemp; } celsius_range_t;
 typedef struct { int16_t raw_min, raw_max, mintemp, maxtemp; } temp_range_t;
 
+// second dual extruder, see snapmaker/src/module/toolhead_dualextruder_b.h
+extern volatile bool head_b_active;
+int16_t head_b_temperature(uint8_t side, bool target);
+
 class Temperature {
 
   public:
@@ -313,10 +317,12 @@ class Temperature {
       FORCE_INLINE static bool tooCold(const int16_t temp) { return allow_cold_extrude ? false : temp < extrude_min_temp; }
       FORCE_INLINE static bool tooColdToExtrude(const uint8_t e) {
         E_UNUSED();
+        if (head_b_active) return tooCold(head_b_temperature(e, false));   // T2/T3
         return tooCold(degHotend(HOTEND_INDEX));
       }
       FORCE_INLINE static bool targetTooColdToExtrude(const uint8_t e) {
         E_UNUSED();
+        if (head_b_active) return tooCold(head_b_temperature(e, true));
         return tooCold(degTargetHotend(HOTEND_INDEX));
       }
     #else

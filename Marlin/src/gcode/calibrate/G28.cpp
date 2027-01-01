@@ -23,6 +23,7 @@
 #include "../../inc/MarlinConfig.h"
 
 #include "../gcode.h"
+#include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 
 #include "../../module/stepper.h"
 #include "../../module/endstops.h"
@@ -189,6 +190,7 @@
  *
  */
 void GcodeSuite::G28(const bool always_home_all) {
+  int8_t head_b_tool = -1;
   axis_is_homing = true;
   if (DEBUGGING(LEVELING)) {
     DEBUG_ECHOLNPGM(">>> G28");
@@ -315,7 +317,10 @@ void GcodeSuite::G28(const bool always_home_all) {
 
     #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
       if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead()) {
+        // the lift of head B gets homed as well, T2/T3 is selected again at the end
+        head_b_tool = dual_extruder_b.DropSelection();
         printer1->ModuleCtrlRightExtruderMove(GO_HOME);
+        if (dual_extruder_b.IsOnline()) dual_extruder_b.GoHome();
         active_extruder = 0;
         // update software endstop
         update_software_endstops(X_AXIS);
@@ -495,7 +500,11 @@ void GcodeSuite::G28(const bool always_home_all) {
       levelservice.ApplyLiveZOffset();
 
       if (!parser.boolval('N')) {
-        if (actual_extruder != active_extruder) {
+        if (head_b_tool >= 0) {
+          actual_extruder = 0;
+          dual_extruder_b.SelectTool(head_b_tool);
+        }
+        else if (actual_extruder != active_extruder) {
           printer1->ToolChange(actual_extruder);
         }
       }

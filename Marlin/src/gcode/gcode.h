@@ -266,6 +266,7 @@
 
 #include "../inc/MarlinConfig.h"
 #include "parser.h"
+#include "../snapmaker/src/module/module_base.h"
 #include "src/module/ft_motion.h"
 
 #if ENABLED(I2C_POSITION_ENCODERS)
@@ -288,11 +289,16 @@ public:
     static WorkspacePlane workspace_plane;
   #endif
 
-  #define MAX_COORDINATE_SYSTEMS 2
+  #define MAX_COORDINATE_SYSTEMS 6   // G54-G59 for every toolhead slot
   #if ENABLED(CNC_COORDINATE_SYSTEMS)
     #define SAFE_Z_AXIS_POSITION_SHIFT       -100
     static int8_t active_coordinate_system;
-    static float coordinate_system[MAX_COORDINATE_SYSTEMS][XN];
+    // workspaces of all toolhead slots, see enum ToolheadSlot
+    static float toolhead_coordinate_system[TOOLHEAD_SLOT_COUNT][MAX_COORDINATE_SYSTEMS][XN];
+    // workspaces of the mounted toolhead, points into the table above
+    static float (*coordinate_system)[XN];
+    static void select_toolhead_workspaces(const uint8_t slot);
+    static void reset_coordinate_systems();
     static bool select_coordinate_system(const int8_t _new);
   #endif
 
@@ -924,6 +930,12 @@ private:
   static void M3004();
 
   static void M3005();
+
+  static void M3100();
+
+  static void M3101();
+
+  static void M3102();
 
   static void T(const uint8_t tool_index);
 

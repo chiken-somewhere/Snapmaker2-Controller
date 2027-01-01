@@ -24,6 +24,7 @@
 #include "../../module/configuration_store.h"
 #include "../../core/serial.h"
 #include "../../inc/MarlinConfig.h"
+#include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 
 #if ENABLED(EXTENSIBLE_UI)
   #include "../../lcd/extensible_ui/ui_api.h"
@@ -34,6 +35,8 @@
  */
 void GcodeSuite::M500() {
   (void)settings.save();
+  dual_extruder_b.SaveLiveZ();
+  dual_extruder_b.SaveOffset();
   #if ENABLED(EXTENSIBLE_UI)
     ExtUI::onStoreSettings();
   #endif

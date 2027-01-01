@@ -163,6 +163,11 @@ void GcodeSuite::M600() {
 void GcodeSuite::M600() {
   planner.synchronize();
   if (systemservice.GetCurrentStatus() == SYSTAT_WORK) {
+    if (!runout.is_enabled(active_extruder)) {
+      // sensor of this nozzle is disabled, but user still wants to change filament
+      runout.pause_requested = true;
+      return;
+    }
     RunoutResponseDelayed::modify_runout_distance_mm(0.001);
   }
   

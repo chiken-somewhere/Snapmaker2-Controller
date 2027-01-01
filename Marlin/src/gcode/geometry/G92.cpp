@@ -64,9 +64,10 @@ void GcodeSuite::G92() {
     bool didXYZ = false;
   #endif
 
-  bool onlyE = true;
+  uint8_t seen_axes = 0;   // axes except E which are set by this command
   if (IS_G92_0) LOOP_X_TO_E(i) {
     if (parser.seenval(axis_codes[i])) {
+      if (i != E_AXIS) SBI(seen_axes, i);
       const float l = parser.value_axis_units((AxisEnum)i),
                   v = (i == E_AXIS || i == B_AXIS) ? l : LOGICAL_TO_NATIVE(l, i),
                   d = v - current_position[i];
@@ -80,7 +81,6 @@ void GcodeSuite::G92() {
             current_position[E_AXIS] = v; // When using coordinate spaces, only E is set directly
           }
           else {
-            onlyE = false;
             if (i == B_AXIS) {
               // Special handling!!!
               // Set the B coordinate directly and use G92 to solve the problem of overflow of
@@ -102,12 +102,18 @@ void GcodeSuite::G92() {
   #if ENABLED(CNC_COORDINATE_SYSTEMS)
     // will not save coordinate when set only E
     // to reduce rw times to flash
-    if (!onlyE) {
-      // Apply workspace offset to the active coordinate system
-      if (WITHIN(active_coordinate_system, 0, MAX_COORDINATE_SYSTEMS - 1)) {
-        COPY(coordinate_system[active_coordinate_system], position_shift);
-        settings.save();
+    if (seen_axes && WITHIN(active_coordinate_system, 0, MAX_COORDINATE_SYSTEMS - 1)) {
+      // Apply workspace offset to the active coordinate system of this toolhead.
+      // Only touch the given axes: after homing position_shift of the others is
+      // 0 and would wipe their stored origin.
+      bool changed = false;
+      LOOP_XN(i) if (TEST(seen_axes, i)) {
+        if (coordinate_system[active_coordinate_system][i] != position_shift[i]) {
+          coordinate_system[active_coordinate_system][i] = position_shift[i];
+          changed = true;
+        }
       }
+      if (changed) settings.save();
     }
   #endif
 

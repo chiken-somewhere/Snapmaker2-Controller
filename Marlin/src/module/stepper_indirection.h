@@ -664,8 +664,12 @@ void reset_stepper_drivers();    // Called by settings.load / settings.reset
   #else
 
     #define E_STEP_WRITE(E,V) _E_STEP_WRITE(E,V)
-    #define   NORM_E_DIR(E)   _NORM_E_DIR(E)
-    #define    REV_E_DIR(E)   _REV_E_DIR(E)
+    // Left and right motor of a dual extruder turn in opposite directions. While M3100
+    // drives a motor directly, its side counts instead of the active extruder.
+    extern volatile int8_t e_dir_side;    // -1: follow the active extruder
+    #define   E_DIR_SIDE(E)   (e_dir_side < 0 ? (E) : e_dir_side)
+    #define   NORM_E_DIR(E)   _NORM_E_DIR(E_DIR_SIDE(E))
+    #define    REV_E_DIR(E)   _REV_E_DIR(E_DIR_SIDE(E))
 
   #endif
 

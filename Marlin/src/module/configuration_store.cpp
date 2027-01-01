@@ -36,8 +36,25 @@
  *
  */
 
+#include "../inc/MarlinConfig.h"
+
 // Change EEPROM version if the structure changes
-#define EEPROM_VERSION "V77"
+// V83 and V84 have the same layout, V83 stores data for Y0 at the front (Y_ENDSTOP_AT_FRONT)
+#define EEPROM_VERSION_Y_FRONT "V83"
+#define EEPROM_VERSION_Y_BACK  "V84"
+// V81 and V82 end before swap_position_set, will be migrated
+#define EEPROM_VERSION_81      "V81" // Y0 at the front
+#define EEPROM_VERSION_82      "V82" // Y0 at the back
+// V78, V79 and V80 end before home_offset_laser_types, will be migrated
+#define EEPROM_VERSION_78      "V78" // Y0 at the back
+#define EEPROM_VERSION_79      "V79" // Y0 at the front
+#define EEPROM_VERSION_80      "V80" // Y0 at the back
+#ifdef Y_ENDSTOP_AT_FRONT
+  #define EEPROM_VERSION EEPROM_VERSION_Y_FRONT
+#else
+  #define EEPROM_VERSION EEPROM_VERSION_Y_BACK
+#endif
+#define EEPROM_VERSION_LEGACY "V77" // same layout up to toolhead_coordinate_system, will be migrated
 #define EEPROM_OFFSET 100
 
 // Check the integrity of data offsets.
@@ -45,6 +62,10 @@
 //#define DEBUG_EEPROM_READWRITE
 
 #include "configuration_store.h"
+#include "../../../snapmaker/src/module/toolhead_dualextruder_b.h"
+#include "../../../snapmaker/src/service/safety.h"
+#include "../../../snapmaker/src/service/swap_position.h"
+#include "../../../snapmaker/src/service/bed_level.h"
 
 #include "endstops.h"
 #include "planner.h"
@@ -93,6 +114,9 @@
 #include "../../../snapmaker/src/module/linear.h"
 
 #include "../feature/pause.h"
+#if HAS_FILAMENT_SENSOR
+  #include "../feature/runout.h"
+#endif
 
 #if EXTRUDERS > 1
   #include "tool_change.h"
@@ -278,7 +302,7 @@ typedef struct SettingsDataStruct {
   //
   // CNC_COORDINATE_SYSTEMS
   //
-  float coordinate_system[MAX_COORDINATE_SYSTEMS][XN]; // G54-G59.3
+  float coordinate_system[2][XN];                       // unused since V78, see toolhead_coordinate_system
 
   //
   // SKEW_CORRECTION
@@ -337,11 +361,38 @@ typedef struct SettingsDataStruct {
 
   // enclosure door checking
   bool enclosure_door_check;
+
+  //
+  // Following fields are new in V78. Keep them at the end, V77 is migrated
+  //
+  // G54-G59 of every toolhead slot
+  float toolhead_coordinate_system[TOOLHEAD_SLOT_COUNT][MAX_COORDINATE_SYSTEMS][XN];
+  // M206 of 1.6W laser & CNC. 3DP and dual extruder are stored in [sml]_home_offset(_3dp2e)
+  float home_offset_laser[3][XN];
+  float home_offset_cnc[3][XN];
+  // M412 T S
+  uint8_t runout_enabled_mask[2];
+  //
+  // Following fields are new in V81/V82
+  //
+  // M206 of all other laser heads, see enum LaserHeadType
+  float home_offset_laser_types[LASER_HEAD_COUNT - 1][3][XN];
+  // M3101 P B Z
+  uint8_t safety_pause_on_lift;
+  uint8_t safety_bed_minutes;
+  float live_z_min;
+  //
+  // Following fields are new in V83/V84
+  //
+  // M3102
+  uint8_t swap_position_set;
+  float swap_position_xyz[3];
 } SettingsData;
 
 MarlinSettings settings;
 
 uint16_t MarlinSettings::datasize() { return sizeof(SettingsData); }
+static_assert(EEPROM_OFFSET + sizeof(SettingsData) <= DUAL_B_LIVE_Z_ADDR, "no room for the live Z offsets of head B");
 
 /**
  * Post-process after Retrieve or Reset
@@ -1118,12 +1169,8 @@ void MarlinSettings::postprocess() {
 
     _FIELD_TEST(coordinate_system);
 
-    #if ENABLED(CNC_COORDINATE_SYSTEMS)
-      EEPROM_WRITE(gcode.coordinate_system);
-    #else
-      const float coordinate_system[MAX_COORDINATE_SYSTEMS][XYZ] = { { 0 } };
-      EEPROM_WRITE(coordinate_system);
-    #endif
+    const float coordinate_system[2][XN] = { { 0 } };
+    EEPROM_WRITE(coordinate_system);
 
     //
     // Skew correction factors
@@ -1203,6 +1250,51 @@ void MarlinSettings::postprocess() {
     EEPROM_WRITE(enclosure.enabled_);
 
     //
+    // Offsets of every toolhead
+    //
+    _FIELD_TEST(toolhead_coordinate_system);
+    EEPROM_WRITE(gcode.toolhead_coordinate_system);
+    EEPROM_WRITE(s_home_offset_laser[0]);
+    EEPROM_WRITE(m_home_offset_laser[0]);
+    EEPROM_WRITE(l_home_offset_laser[0]);
+    EEPROM_WRITE(s_home_offset_cnc);
+    EEPROM_WRITE(m_home_offset_cnc);
+    EEPROM_WRITE(l_home_offset_cnc);
+
+    //
+    // Filament runout detection
+    //
+    _FIELD_TEST(runout_enabled_mask);
+    EEPROM_WRITE(runout.enabled_mask);
+
+    //
+    // Home offsets of the other laser heads
+    //
+    _FIELD_TEST(home_offset_laser_types);
+    for (uint8_t t = 1; t < LASER_HEAD_COUNT; t++) {
+      EEPROM_WRITE(s_home_offset_laser[t]);
+      EEPROM_WRITE(m_home_offset_laser[t]);
+      EEPROM_WRITE(l_home_offset_laser[t]);
+    }
+
+    //
+    // Limits and protection
+    //
+    _FIELD_TEST(safety_pause_on_lift);
+    EEPROM_WRITE(safety.pause_on_lift);
+    EEPROM_WRITE(safety.bed_minutes);
+    const float live_z_min = levelservice.live_z_min();
+    _FIELD_TEST(live_z_min);
+    EEPROM_WRITE(live_z_min);
+
+    //
+    // Position for swapping the toolhead
+    //
+    _FIELD_TEST(swap_position_set);
+    EEPROM_WRITE(swap_position.is_set);
+    EEPROM_WRITE(swap_position.pos);
+
+    //
     // Validate CRC and Data Size
     //
     if (!eeprom_error) {
@@ -1234,6 +1326,23 @@ void MarlinSettings::postprocess() {
     return !eeprom_error;
   }
 
+  // The stored settings belong to the other Y direction: default home offsets in Y,
+  // Y origins 0, and turn the bed mesh around
+  static void mirror_y_settings() {
+    const float def[XN] = L_HOME_OFFSET_DEFAULT, def_3dp2e[XN] = L_HOME_OFFSET_3DP2E_DEFAULT,
+                def_laser[XN] = L_HOME_OFFSET_LASER_DEFAULT;
+    l_home_offset[Y_AXIS] = l_home_offset_cnc[Y_AXIS] = def[Y_AXIS];
+    l_home_offset_3dp2e[Y_AXIS] = def_3dp2e[Y_AXIS];
+    LOOP_L_N(t, LASER_HEAD_COUNT) l_home_offset_laser[t][Y_AXIS] = def_laser[Y_AXIS];
+    LOOP_L_N(s, TOOLHEAD_SLOT_COUNT) LOOP_L_N(i, MAX_COORDINATE_SYSTEMS)
+      gcode.toolhead_coordinate_system[s][i][Y_AXIS] = 0;
+    LOOP_L_N(x, GRID_MAX_POINTS_X) LOOP_L_N(y, GRID_MAX_POINTS_Y / 2) {
+      const float z = z_values[x][y];
+      z_values[x][y] = z_values[x][GRID_MAX_POINTS_Y - 1 - y];
+      z_values[x][GRID_MAX_POINTS_Y - 1 - y] = z;
+    }
+  }
+
   /**
    * M501 - Retrieve Configuration
    */
@@ -1249,7 +1358,16 @@ void MarlinSettings::postprocess() {
     EEPROM_READ_ALWAYS(stored_crc);
 
     // Version has to match or defaults are used
-    if (strncmp(version, stored_ver, 3) != 0) {
+    const bool legacy = strncmp(EEPROM_VERSION_LEGACY, stored_ver, 3) == 0;
+    const bool v78_front = strncmp(EEPROM_VERSION_79, stored_ver, 3) == 0,
+               v78_back  = strncmp(EEPROM_VERSION_78, stored_ver, 3) == 0
+                        || strncmp(EEPROM_VERSION_80, stored_ver, 3) == 0,
+               v81       = strncmp(EEPROM_VERSION_81, stored_ver, 3) == 0,
+               v82_back  = strncmp(EEPROM_VERSION_82, stored_ver, 3) == 0,
+               v82       = v81 || v82_back,
+               y_front   = v78_front || v81 || strncmp(EEPROM_VERSION_Y_FRONT, stored_ver, 3) == 0,
+               y_back    = legacy || v78_back || v82_back || strncmp(EEPROM_VERSION_Y_BACK, stored_ver, 3) == 0;
+    if (!y_front && !y_back) {
       if (stored_ver[3] != '\0') {
         stored_ver[0] = '?';
         stored_ver[1] = '\0';
@@ -1882,16 +2000,10 @@ void MarlinSettings::postprocess() {
       //
       // CNC Coordinate System
       //
-      {
-        _FIELD_TEST(coordinate_system);
-        #if ENABLED(CNC_COORDINATE_SYSTEMS)
-          if (!validating) (void)gcode.select_coordinate_system(-1); // Go back to machine space
-          EEPROM_READ(gcode.coordinate_system);
-        #else
-          float coordinate_system[MAX_COORDINATE_SYSTEMS][XYZ];
-          EEPROM_READ(coordinate_system);
-        #endif
-      }
+      _FIELD_TEST(coordinate_system);
+      if (!validating) (void)gcode.select_coordinate_system(-1); // Go back to machine space
+      float legacy_coordinate_system[2][XN] = { { 0 } };
+      EEPROM_READ(legacy_coordinate_system);
 
       //
       // Skew correction factors
@@ -1952,7 +2064,6 @@ void MarlinSettings::postprocess() {
         _FIELD_TEST(kit_combination_type);
         EEPROM_READ(kit_combination_type);
       }
-      set_homeoffset();
 
       _FIELD_TEST(print_min_planner_speed);
       EEPROM_READ(print_min_planner_speed);
@@ -1988,7 +2099,87 @@ void MarlinSettings::postprocess() {
       // enclosure door checking
       EEPROM_READ(enclosure.enabled_);
 
-      eeprom_error = size_error(eeprom_index - (EEPROM_OFFSET));
+      if (!legacy) {
+        _FIELD_TEST(toolhead_coordinate_system);
+        EEPROM_READ(gcode.toolhead_coordinate_system);
+        EEPROM_READ(s_home_offset_laser[0]);
+        EEPROM_READ(m_home_offset_laser[0]);
+        EEPROM_READ(l_home_offset_laser[0]);
+        EEPROM_READ(s_home_offset_cnc);
+        EEPROM_READ(m_home_offset_cnc);
+        EEPROM_READ(l_home_offset_cnc);
+        _FIELD_TEST(runout_enabled_mask);
+        EEPROM_READ(runout.enabled_mask);
+        if (v78_front || v78_back) {
+          // there was one M206 for all laser heads
+          eeprom_error = (eeprom_index - (EEPROM_OFFSET)) != offsetof(SettingsData, home_offset_laser_types);
+          if (!validating) {
+            for (uint8_t t = 1; t < LASER_HEAD_COUNT; t++) LOOP_XN(i) {
+              s_home_offset_laser[t][i] = s_home_offset_laser[0][i];
+              m_home_offset_laser[t][i] = m_home_offset_laser[0][i];
+              l_home_offset_laser[t][i] = l_home_offset_laser[0][i];
+            }
+            safety.ResetSettings();
+            swap_position.Reset();
+          }
+        }
+        else {
+          _FIELD_TEST(home_offset_laser_types);
+          for (uint8_t t = 1; t < LASER_HEAD_COUNT; t++) {
+            EEPROM_READ(s_home_offset_laser[t]);
+            EEPROM_READ(m_home_offset_laser[t]);
+            EEPROM_READ(l_home_offset_laser[t]);
+          }
+          _FIELD_TEST(safety_pause_on_lift);
+          EEPROM_READ(safety.pause_on_lift);
+          EEPROM_READ(safety.bed_minutes);
+          float live_z_min;
+          _FIELD_TEST(live_z_min);
+          EEPROM_READ(live_z_min);
+          if (!validating) (void)levelservice.live_z_min(live_z_min);
+          if (v82) {
+            eeprom_error = (eeprom_index - (EEPROM_OFFSET)) != offsetof(SettingsData, swap_position_set);
+            if (!validating) swap_position.Reset();
+          }
+          else {
+            _FIELD_TEST(swap_position_set);
+            EEPROM_READ(swap_position.is_set);
+            EEPROM_READ(swap_position.pos);
+            eeprom_error = size_error(eeprom_index - (EEPROM_OFFSET));
+          }
+        }
+      }
+      else {
+        // V77: there was one G54 & G55 for all toolheads, and laser of A150/A250
+        // and CNC used the offset of 3DP. Keep this behavior until user changes it.
+        eeprom_error = (eeprom_index - (EEPROM_OFFSET)) != offsetof(SettingsData, toolhead_coordinate_system);
+        if (!validating) {
+          gcode.reset_coordinate_systems();
+          LOOP_L_N(i, 2) LOOP_XN(j)
+            gcode.toolhead_coordinate_system[TOOLHEAD_SLOT_LASER][i][j] =
+            gcode.toolhead_coordinate_system[TOOLHEAD_SLOT_CNC][i][j] = legacy_coordinate_system[i][j];
+          const float l_def_laser[XN] = L_HOME_OFFSET_LASER_DEFAULT;
+          LOOP_XN(i) {
+            LOOP_L_N(t, LASER_HEAD_COUNT) {
+              s_home_offset_laser[t][i] = s_home_offset[i];
+              m_home_offset_laser[t][i] = m_home_offset[i];
+              l_home_offset_laser[t][i] = l_def_laser[i];
+            }
+            s_home_offset_cnc[i] = s_home_offset[i];
+            m_home_offset_cnc[i] = m_home_offset[i];
+            l_home_offset_cnc[i] = l_home_offset[i];
+          }
+          runout.reset_enabled();
+          safety.ResetSettings();
+          swap_position.Reset();
+        }
+      }
+      if (y_front != Y_IS_FRONT && !validating && !eeprom_error) {
+        mirror_y_settings();
+        swap_position.Reset();
+      }
+      if (!validating) set_homeoffset();
+
       if (eeprom_error) {
         DEBUG_ECHO_START();
         DEBUG_ECHOLNPAIR("Index: ", int(eeprom_index - (EEPROM_OFFSET)), " Size: ", datasize());
@@ -2559,11 +2750,15 @@ void MarlinSettings::reset() {
   #if ENABLED(CNC_COORDINATE_SYSTEMS)
     (void)gcode.select_coordinate_system(-1); // Go back to machine space
 
-    // setting the safe z-axis offset
-    for (int i = 0; i < MAX_COORDINATE_SYSTEMS; i++)
-      gcode.coordinate_system[i][Z_AXIS] = SAFE_Z_AXIS_POSITION_SHIFT;
-
+    gcode.reset_coordinate_systems();
   #endif
+
+  #if HAS_FILAMENT_SENSOR
+    runout.reset_enabled();
+  #endif
+
+  safety.ResetSettings();
+  swap_position.Reset();
 
   //
   // Skew Correction
@@ -2615,6 +2810,7 @@ void MarlinSettings::reset() {
   nozzle_height_probed = 0;
 
   LEVEL_SERVICE_EEPROM_RESET();
+  (void)levelservice.live_z_min(LIVE_Z_OFFSET_MIN_DEFAULT);
 
   //
   // Fixed-Time Motion
@@ -2847,6 +3043,52 @@ void MarlinSettings::reset() {
         " Z", LINEAR_UNIT(home_offset[Z_AXIS])
       );
     #endif
+
+    // Comment lines only: M206 always belongs to the mounted toolhead
+    const char * const laser_name[LASER_HEAD_COUNT] = { "1.6W", "10W", "20W", "40W", "2W IR" };
+    CONFIG_ECHO_START();
+    SERIAL_ECHOLNPGM("; M206 of the laser heads:");
+    LOOP_L_N(t, LASER_HEAD_COUNT) {
+      const float * const o = linear_p->machine_size() == MACHINE_SIZE_A150 ? s_home_offset_laser[t]
+                            : linear_p->machine_size() == MACHINE_SIZE_A250 ? m_home_offset_laser[t]
+                                                                            : l_home_offset_laser[t];
+      CONFIG_ECHO_START();
+      SERIAL_ECHOLNPAIR(";   ", laser_name[t], " X", o[X_AXIS], " Y", o[Y_AXIS], " Z", o[Z_AXIS]);
+    }
+
+    // Comment lines only: G54-G59 can't be replayed for a toolhead which isn't mounted
+    const char * const slot_name[TOOLHEAD_SLOT_COUNT] = { "3DP", "Dual extruder", "Laser", "CNC" };
+    LOOP_L_N(s, TOOLHEAD_SLOT_COUNT) {
+      CONFIG_ECHO_START();
+      SERIAL_ECHOLNPAIR("; Workspaces of ", slot_name[s], s == ModuleBase::toolhead_slot() ? " (mounted):" : ":");
+      LOOP_L_N(i, MAX_COORDINATE_SYSTEMS) {
+        const float * const o = gcode.toolhead_coordinate_system[s][i];
+        CONFIG_ECHO_START();
+        SERIAL_ECHOLNPAIR(";   G", 54 + i, " X", o[X_AXIS], " Y", o[Y_AXIS], " Z", o[Z_AXIS], " B", o[B_AXIS]);
+      }
+    }
+
+    #if HAS_FILAMENT_SENSOR
+      CONFIG_ECHO_HEADING("Filament runout detection:");
+      LOOP_L_N(e, ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER ? (dual_extruder_b.IsOnline() ? 4 : EXTRUDERS) : 1) {
+        CONFIG_ECHO_START();
+        SERIAL_ECHOLNPAIR("  M412 T", int(e), " S", int(runout.is_tool_enabled(e)));
+      }
+    #endif
+
+    CONFIG_ECHO_HEADING("Pause if nozzle is pushed up, bed heating time out (min), lowest live Z:");
+    CONFIG_ECHO_START();
+    SERIAL_ECHOLNPAIR("  M3101 P", int(safety.pause_on_lift), " B", int(safety.bed_minutes), " Z", levelservice.live_z_min());
+
+    CONFIG_ECHO_HEADING("Position for swapping the toolhead:");
+    CONFIG_ECHO_START();
+    SERIAL_ECHOLNPAIR("  M3102 X", swap_position.GetLogical(X_AXIS), " Y", swap_position.GetLogical(Y_AXIS), " Z", swap_position.GetLogical(Z_AXIS));
+
+    CONFIG_ECHO_HEADING("Live Z offsets:");
+    LOOP_L_N(e, ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER ? (dual_extruder_b.IsOnline() ? 4 : EXTRUDERS) : 1) {
+      CONFIG_ECHO_START();
+      SERIAL_ECHOLNPAIR("  M218 T", int(e), " L", e >= 2 ? dual_extruder_b.LiveZ(e - 2) : levelservice.live_z_offset(e));
+    }
 
     #if HAS_HOTEND_OFFSET
       CONFIG_ECHO_HEADING("Hotend offsets:");

@@ -35,7 +35,9 @@ enum LevelMode: uint8_t {
 #define MANUAL_LEVEL_INDEX_INVALID  0x99
 
 #define LIVE_Z_OFFSET_MAX (2.0f)
-#define LIVE_Z_OFFSET_MIN (-0.5f)
+#define LIVE_Z_OFFSET_FLOOR       (-5.0f)   // never below this
+#define LIVE_Z_OFFSET_MIN_DEFAULT (-5.0f)   // limit until it is changed by M3101 Z. stock: -0.5
+#define LIVE_Z_OFFSET_MIN_SCREEN  (-0.5f)   // built into the touchscreen app
 
 class BedLevelService {
   public:
@@ -52,10 +54,17 @@ class BedLevelService {
     void ApplyLiveZOffset(uint8_t e = 0);
     void UnapplyLiveZOffset(uint8_t e = 0);
     void SaveLiveZOffset();
+    // Touchscreen: always the head in use (T0/T1 or T2/T3). The screen reads the value only
+    // once and sends absolute values afterwards, so only the change since then is applied.
+    float   HmiGetLiveZOffset(uint8_t e);
+    ErrCode HmiSetLiveZOffset(float offset, uint8_t e);
 
     bool live_z_offset_updated() { return live_z_offset_updated_; }
-    void live_z_offset(float offset, uint8_t e=0) { if (offset <=LIVE_Z_OFFSET_MAX && offset >=LIVE_Z_OFFSET_MIN) live_z_offset_[e] = offset; }
+    void live_z_offset(float offset, uint8_t e=0) { if (offset <=LIVE_Z_OFFSET_MAX && offset >=LIVE_Z_OFFSET_FLOOR) live_z_offset_[e] = offset; }
     float live_z_offset(uint8_t e=0) { return live_z_offset_[e]; }
+    // lowest value a user may set
+    float live_z_min() { return live_z_min_; }
+    bool  live_z_min(float limit);
 
     ErrCode ProbeSensorCalibrationLeftExtruderAutoProbe();
     ErrCode ProbeSensorCalibrationRightExtruderAutoProbe();
@@ -89,6 +98,9 @@ class BedLevelService {
     float live_z_offset_[EXTRUDERS] = {0};
     float live_z_offset_temp_[EXTRUDERS] = {0};
     bool  live_z_offset_updated_ = false;
+    float live_z_min_ = LIVE_Z_OFFSET_MIN_DEFAULT;
+    float hmi_live_z_[EXTRUDERS] = {0};
+    bool  hmi_live_z_known_[EXTRUDERS] = {false};
     float left_extruder_auto_probe_position_;
     float right_extruder_auto_probe_position_;
     float left_extruder_manual_probe_position_;

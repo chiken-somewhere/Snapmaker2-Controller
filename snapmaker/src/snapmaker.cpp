@@ -22,6 +22,9 @@
 
 #include "common/debug.h"
 #include "hmi/event_handler.h"
+#include "module/toolhead_dualextruder.h"
+#include "module/toolhead_dualextruder_b.h"
+#include "service/safety.h"
 #include "module/can_host.h"
 #include "module/linear.h"
 #include "service/system.h"
@@ -76,6 +79,12 @@ void enable_power_domain(uint8_t pd) {
 }
 
 void disable_power_domain(uint8_t pd) {
+  // the stock code cuts the toolhead port after a hotend fault. If head A sits on an
+  // add-on port, its supply has to go as well.
+  if ((pd & POWER_DOMAIN_HOTEND) && printer_dualextruder.IsConfigured() &&
+      ToolHeadDualExtruderB::IsAddonPort(ToolHeadDualExtruderB::PortA()))
+    pd |= POWER_DOMAIN_ADDON;
+
   #if PIN_EXISTS(POWER0_SUPPLY)
     if (pd & POWER_DOMAIN_0) WRITE(POWER0_SUPPLY_PIN, POWER0_SUPPLY_OFF);
   #endif
@@ -252,6 +261,8 @@ static void heartbeat_task(void *param) {
     #if HAS_FILAMENT_SENSOR
       runout.run();
     #endif
+
+    safety.Process();
 
     systemservice.CheckException();
 
