@@ -1,6 +1,6 @@
 # Tischtest: zweiter Dualextruder am Snapmaker 2.0
 
-**Stand 5.2.120 (Controller) und 1.13.20 (Modul).** An der Maschine bestätigt sind Homing, Heizen, Werkzeugwechsel
+**Stand 5.2.121 (Controller) und 1.13.20 (Modul).** An der Maschine bestätigt sind Homing, Heizen, Werkzeugwechsel
 und Offsets bis 5.2.115. Die Pause bei hochgedrückter Düse löst bei T3 aus (vor 5.2.120, noch mit falschem Dialog). Alles andere ab 5.2.118 ist nur kompiliert und am Rechner geprüft.
 
 ## Neu in 5.2.118
@@ -17,12 +17,13 @@ und Offsets bis 5.2.115. Die Pause bei hochgedrückter Düse löst bei T3 aus (v
 
 - **Pause:** Ab 5.2.120 meldet der Controller sie als Düsenfehler statt als Filamentende. Die eigene App zeigt dann "Nozzle Lifted",
   die Original-App nur den pausierten Druck. Im Terminal steht `nozzle was pushed up, print paused: T..`. Fortsetzen geht erst, wenn die Düse wieder unten ist.
+- **Neustart nach Not-Aus (5.2.121):** `M1999` geht jetzt auch im Not-Aus-Zustand. Ist der Knopf noch gedrückt, sperrt die Maschine nach dem Neustart wieder.
 - **Bett:** Überwacht wird nur, solange das Bett mehr als 10 °C unter dem Ziel liegt. Es muss dann in 5 Minuten 2 °C wärmer werden.
 - **Live-Z:** Das Display geht nur bis -0,5 mm. Steht der Wert tiefer, bewirkt der erste Druck auf "tiefer" nichts, danach wirken die Tasten wieder schrittweise.
 - **Lüfter einzeln und ohne Mindestdrehzahl** nur mit Modul-Firmware 1.13.20. Ältere Köpfe bleiben gekoppelt.
 - `M3100` heizt im Test jetzt bis 285 °C, weiterhin höchstens 10 Minuten ohne neuen Befehl.
 
-**Update von 5.2.117:** `git apply ../controller-update-5.2.118.patch`, danach `...5.2.119.patch` und `...5.2.120.patch`. Für das Modul von 1.13.19 `git apply ../module-update-1.13.20.patch`.
+**Update von 5.2.117:** `git apply ../controller-update-5.2.118.patch`, danach der Reihe nach 5.2.119, 5.2.120 und 5.2.121. Für das Modul von 1.13.19 `git apply ../module-update-1.13.20.patch`.
 
 **Reihenfolge:** 1. Controller. 2. Kopf B allein angesteckt, dann testen. 3. Kopf A erst, wenn B läuft, ebenfalls allein.
 Vorher `M218` von Kopf A notieren, der Wechsel von 1.14.6 kann gespeicherte Werte verändern. Den 2-W-IR-Laser nie mit diesem
@@ -56,7 +57,7 @@ Die Stelle, an die die Maschine zum Tauschen des Kopfs von Hand fährt.
 - Ein einzelner Kopf ist immer Kopf A, auch am Add-on-Port. Die Motorsignale gehen automatisch dorthin.
 - Bei zwei Köpfen ist Kopf A der am Toolhead-Port. Beim Split ist es der mit der kleineren CAN-Kennung.
 - Z-Verfahrweg 358 statt 334 mm, Untergrenze für Bettraster-Werte 1 statt 35 mm (nur für die umgebaute Maschine).
-- Neuer Befehl `M3100` (siehe unten), Version 5.2.120.
+- Neuer Befehl `M3100` (siehe unten), Version 5.2.121.
 - Heizung Kopf B: höchstens 285 °C, im Test mit `M3100` Abschaltung nach 10 Minuten ohne neuen Befehl.
 - Bei einem Heizfehler an Kopf B gehen alle Heizungen aus, auch Kopf A und Bett.
 - Bei Übertemperatur an Kopf B wird zusätzlich die 24-V-Versorgung seines Ports abgeschaltet (Neustart nötig).
