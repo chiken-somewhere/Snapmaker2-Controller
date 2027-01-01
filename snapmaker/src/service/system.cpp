@@ -2218,7 +2218,7 @@ ErrCode SystemService::ChangeRuntimeEnv(SSTP_Event_t &event) {
 
     if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead()) {
       extruders_feedrate_percentage[0] = (int16_t)param;
-      if (active_extruder == 0) {
+      if (tool_tuning.Selected() == 0) {    // not for T2
         feedrate_percentage = extruders_feedrate_percentage[0];
       }
     } else if (MODULE_TOOLHEAD_3DP == ModuleBase::toolhead()) {
@@ -2326,7 +2326,7 @@ ErrCode SystemService::ChangeRuntimeEnv(SSTP_Event_t &event) {
     }
 
     extruders_feedrate_percentage[1] = (int16_t)param;
-    if (active_extruder == 1) {
+    if (tool_tuning.Selected() == 1) {    // not for T3
       feedrate_percentage = extruders_feedrate_percentage[1];
     }
     LOG_I("extruder1 feedrate scaling: %d\n", extruders_feedrate_percentage[1]);
