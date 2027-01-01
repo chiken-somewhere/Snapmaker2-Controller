@@ -23,6 +23,7 @@
 
 #include "../module/toolhead_dualextruder_b.h"
 #include "safety.h"
+#include "tool_tuning.h"
 #include "../module/linear.h"
 #include "../module/enclosure.h"
 #include "../module/toolhead_3dp.h"
@@ -147,8 +148,8 @@ ErrCode SystemService::PauseTrigger(TriggerSource type)
 
 
 ErrCode SystemService::PreProcessStop() {
-  // recover scaling
-  feedrate_percentage = 100;
+  // recover scaling, also the one of the nozzles which are not selected
+  tool_tuning.ResetSpeed();
 
   // set temp to 0
   if (ModuleBase::toolhead() == MODULE_TOOLHEAD_3DP || ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER) {

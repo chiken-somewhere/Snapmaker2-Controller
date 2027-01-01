@@ -20,6 +20,8 @@
  *
  */
 
+#include "../../../../snapmaker/src/service/tool_tuning.h"
+#include "../../../../snapmaker/src/module/toolhead_dualextruder_b.h"
 #include "../gcode.h"
 #include "../../module/planner.h"
 
@@ -27,6 +29,16 @@
  * M221: Set extrusion percentage (M221 T0 S95)
  */
 void GcodeSuite::M221() {
+
+  // T2/T3, or no T while one of them is selected
+  const int8_t tool_b = dual_extruder_b.ToolFromCommand();
+  if (tool_b >= 2) {
+    if (parser.seenval('S'))
+      tool_tuning.SetFlow(parser.value_int(), tool_b);
+    else
+      tool_tuning.Report();
+    return;
+  }
 
   const int8_t target_extruder = get_target_extruder_from_command();
   if (target_extruder < 0) return;

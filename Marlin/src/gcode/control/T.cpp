@@ -26,6 +26,7 @@
 #include "../gcode.h"
 #include "../../module/tool_change.h"
 #include "../../../../snapmaker/src/module/toolhead_3dp.h"
+#include "../../../../snapmaker/src/service/tool_tuning.h"
 
 #if ENABLED(DEBUG_LEVELING_FEATURE) || EXTRUDERS > 1
   #include "../../module/motion.h"
@@ -74,7 +75,7 @@ void GcodeSuite::T(const uint8_t tool_index) {
     if (e_dir_side >= 0) dual_extruder_b.ReleaseMotor();
 
     if (tool_index < EXTRUDERS && !dual_extruder_b.IsActive()) {
-      printer1->ToolChange(tool_index);
+      if (printer1->ToolChange(tool_index) == E_SUCCESS) tool_tuning.ApplySpeed();
     }
     else {
       // T2/T3 or back from there
@@ -88,6 +89,8 @@ void GcodeSuite::T(const uint8_t tool_index) {
         if (systemservice.GetCurrentStatus() != SYSTAT_IDLE)
           systemservice.StopTrigger(TRIGGER_SOURCE_EXCEPTION, SSTP_INVALID_OP_CODE);
       }
+      else
+        tool_tuning.ApplySpeed();
     }
     // tool_change(
     //   tool_index,

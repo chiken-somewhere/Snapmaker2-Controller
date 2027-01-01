@@ -20,6 +20,7 @@
  *
  */
 
+#include "../../../../snapmaker/src/service/tool_tuning.h"
 #include "../gcode.h"
 #include "../../module/motion.h"
 
@@ -28,7 +29,18 @@
  */
 void GcodeSuite::M220() {
 
-  if (parser.seenval('S'))
-    feedrate_percentage = parser.value_int();
+  if (!parser.seenval('S')) {
+    tool_tuning.Report();
+    return;
+  }
+  const int16_t percent = parser.value_int();
+
+  // without T for all nozzles
+  int8_t tool = -1;
+  if (parser.seenval('T') && tool_tuning.Count() > 1) {
+    tool = parser.value_byte();
+    if (tool < 0 || tool >= tool_tuning.Count()) return;
+  }
+  tool_tuning.SetSpeed(percent, tool);
 
 }
