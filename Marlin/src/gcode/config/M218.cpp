@@ -33,7 +33,32 @@
 
 #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
   #include "../../../../snapmaker/src/module/toolhead_dualextruder.h"
+  #include "../../../../snapmaker/src/service/bed_level.h"
 #endif
+
+// all nozzles, relative to T0
+static void report_all_offsets() {
+  SERIAL_ECHO_MSG(MSG_HOTEND_OFFSET);
+  for (uint8_t t = 0; t < HOTENDS; t++) {
+    SERIAL_ECHOPAIR("  T", (int)t);
+    SERIAL_ECHOPAIR(" X", hotend_offset[X_AXIS][t]);
+    SERIAL_ECHOPAIR(" Y", hotend_offset[Y_AXIS][t]);
+    SERIAL_ECHOPAIR_F(" Z", hotend_offset[Z_AXIS][t], 3);
+    SERIAL_ECHOLNPAIR("  live Z ", levelservice.live_z_offset(t));
+  }
+}
+
+// L: live Z offset of one nozzle, like the menu on the touchscreen. Stored by M500
+static void set_live_z(const uint8_t tool) {
+  const float value = parser.value_linear_units();
+  const float now   = levelservice.live_z_offset(tool);
+  if (ABS(value - now) < 0.0005f) return;
+  const ErrCode ret = levelservice.UpdateLiveZOffset(value, tool);
+  if (ret == E_SUCCESS) return;
+  SERIAL_ERROR_START();
+  SERIAL_ECHOPAIR("live Z not accepted, allowed ", levelservice.live_z_min());
+  SERIAL_ECHOLNPAIR(" to ", LIVE_Z_OFFSET_MAX);
+}
 
 /**
  * M218 - set hotend offset (in linear units)
@@ -42,6 +67,7 @@
  *   X<xoffset>
  *   Y<yoffset>
  *   Z<zoffset>
+ *   L<live Z offset>
  */
 void GcodeSuite::M218() {
 
@@ -64,19 +90,9 @@ void GcodeSuite::M218() {
       printer1->ModuleCtrlSaveHotendOffset(hotend_offset[Z_AXIS][1], Z_AXIS);
   }
 
-  if (!parser.seen("XYZ")) {
-    SERIAL_ECHO_START();
-    SERIAL_ECHOPGM(MSG_HOTEND_OFFSET);
-    HOTEND_LOOP() {
-      SERIAL_CHAR(' ');
-      SERIAL_ECHO(hotend_offset[X_AXIS][e]);
-      SERIAL_CHAR(',');
-      SERIAL_ECHO(hotend_offset[Y_AXIS][e]);
-      SERIAL_CHAR(',');
-      SERIAL_ECHO_F(hotend_offset[Z_AXIS][e], 3);
-    }
-    SERIAL_EOL();
-  }
+  if (parser.seenval('L')) set_live_z(target_extruder);
+
+  report_all_offsets();
 
   #if ENABLED(DELTA)
     if (target_extruder == active_extruder)

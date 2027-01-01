@@ -1088,7 +1088,13 @@ extern uint8_t E_ENABLE_ON;
   extern float s_home_offset_3dp2e[XN];
   extern float m_home_offset_3dp2e[XN];
   extern float l_home_offset_3dp2e[XN];
-  extern float l_home_offset_laser[XN];
+  #define LASER_HEAD_TYPES 5    // see enum LaserHeadType
+  extern float s_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float m_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float l_home_offset_laser[LASER_HEAD_TYPES][XN];
+  extern float s_home_offset_cnc[XN];
+  extern float m_home_offset_cnc[XN];
+  extern float l_home_offset_cnc[XN];
 
   extern bool integration_toolhead;
   extern uint8_t kit_combination_type;

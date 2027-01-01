@@ -455,7 +455,7 @@ ErrCode BedLevelService::UpdateLiveZOffset(float offset, uint8_t e/* = 0*/) {
     return E_BUSY;
   }
 
-  if (offset < LIVE_Z_OFFSET_MIN || offset > LIVE_Z_OFFSET_MAX) {
+  if (offset < live_z_min_ || offset > LIVE_Z_OFFSET_MAX) {
     LOG_E("offset is out of range: %.2f\n", offset);
     return E_PARAM;
   }
@@ -465,7 +465,8 @@ ErrCode BedLevelService::UpdateLiveZOffset(float offset, uint8_t e/* = 0*/) {
     return E_PARAM;
   }
 
-  if (e == active_extruder) {
+  // before homing the value is only stored, G28 applies it
+  if (e == active_extruder && all_axes_homed()) {
     // PauseTrigger(TRIGGER_SOURCE_SC);
     // ResumeTrigger(TRIGGER_SOURCE_SC);
     planner.synchronize();
@@ -527,6 +528,55 @@ void BedLevelService::UnapplyLiveZOffset(uint8_t e) {
   sync_plan_position();
 
   LOG_I("Unapply hotend[%u] Z offset: %.2f\n", e, live_z_offset_[e]);
+}
+
+
+float BedLevelService::HmiGetLiveZOffset(uint8_t e) {
+  if (e >= EXTRUDERS)
+    return 0;
+  hmi_live_z_[e] = live_z_offset_[e];
+  hmi_live_z_known_[e] = true;
+  return hmi_live_z_[e];
+}
+
+
+bool BedLevelService::live_z_min(float limit) {
+  if (isnan(limit) || limit < LIVE_Z_OFFSET_FLOOR || limit > 0)
+    return false;
+  for (uint8_t e = 0; e < EXTRUDERS; e++) {
+    if (live_z_offset_[e] < limit)
+      return false;
+  }
+  live_z_min_ = limit;
+  return true;
+}
+
+
+ErrCode BedLevelService::HmiSetLiveZOffset(float offset, uint8_t e) {
+  if (e >= EXTRUDERS || offset < LIVE_Z_OFFSET_FLOOR || offset > LIVE_Z_OFFSET_MAX)
+    return E_PARAM;
+
+  // The screen does not go below its own limit. If the value it shows is already lower,
+  // "down" sends that limit, which would raise the nozzle: only take it as new reference.
+  if (hmi_live_z_known_[e] && hmi_live_z_[e] < LIVE_Z_OFFSET_MIN_SCREEN - 0.0005f &&
+      ABS(offset - LIVE_Z_OFFSET_MIN_SCREEN) < 0.0005f) {
+    hmi_live_z_[e] = offset;
+    return E_SUCCESS;
+  }
+
+  const float now    = live_z_offset_[e];
+  float target = now + offset - (hmi_live_z_known_[e] ? hmi_live_z_[e] : live_z_offset_[e]);
+  target = LROUND(target * 1000) / 1000.0f;
+  LIMIT(target, live_z_min_, LIVE_Z_OFFSET_MAX);
+
+  ErrCode ret = E_SUCCESS;
+  if (ABS(target - now) >= 0.0005f)
+    ret = UpdateLiveZOffset(target, e);
+  if (ret == E_SUCCESS) {
+    hmi_live_z_[e] = offset;
+    hmi_live_z_known_[e] = true;
+  }
+  return ret;
 }
 
 

@@ -70,7 +70,8 @@ bool GcodeSuite::axis_relative_modes[] = AXIS_RELATIVE_MODES;
 
 #if ENABLED(CNC_COORDINATE_SYSTEMS)
   int8_t GcodeSuite::active_coordinate_system = -1; // machine space
-  float GcodeSuite::coordinate_system[MAX_COORDINATE_SYSTEMS][XN];
+  float GcodeSuite::toolhead_coordinate_system[TOOLHEAD_SLOT_COUNT][MAX_COORDINATE_SYSTEMS][XN];
+  float (*GcodeSuite::coordinate_system)[XN] = GcodeSuite::toolhead_coordinate_system[TOOLHEAD_SLOT_3DP];
 #endif
 
 settings_on_toolhead_t GcodeSuite::backup_homing;
@@ -932,6 +933,10 @@ void GcodeSuite::execute_command(void) {
       case 3004: M3004(); break;
 
       case 3005: M3005(); break;
+
+      case 3101: M3101(); break;
+
+      case 3102: M3102(); break;
 
       default: parser.unknown_command_error(); break;
     }

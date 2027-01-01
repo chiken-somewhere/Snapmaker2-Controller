@@ -26,6 +26,9 @@
 #include "can_host.h"
 #include "../common/config.h"
 
+// 3rd byte of MODULE_FUNC_SET_FAN1: speeds of left and right part fan follow
+#define PART_FAN_SPLIT_MARK                     (0xA5)
+
 #define MIN_LEVELING_HEIGHT_3DP2E               (35)
 
 #define Z_COMPENSATION_ADJUST (0.05)
@@ -106,6 +109,7 @@ class ToolHeadDualExtruder: public ToolHead3DP {
     // set module
     ErrCode ModuleCtrlProximitySwitchPower(uint8_t state);
     ErrCode SetFan(uint8_t fan_index, uint8_t speed, uint8_t delay_time = 0);
+    ErrCode SetPartFans(uint8_t left, uint8_t right, uint8_t last_speed);
     ErrCode SetHeater(int16_t target_temp, uint8_t extrude_index = 0);
     ErrCode ModuleCtrlProbeStateSync();
     ErrCode ModuleCtrlPidSync();

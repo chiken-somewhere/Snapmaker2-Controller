@@ -30,6 +30,7 @@
 
 #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
   #include "../../../../snapmaker/src/module/toolhead_3dp.h"
+  #include "../../../../snapmaker/src/module/toolhead_dualextruder.h"
 #endif
 
 #if ENABLED(SINGLENOZZLE)
@@ -38,6 +39,19 @@
 #else
   #define _ALT_P MIN(active_extruder, FAN_COUNT - 1)
   #define _CNT_P FAN_COUNT
+#endif
+
+#if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
+  /**
+   * Part fans of the dual extruder. P0/P1: only the left/right one, otherwise both.
+   * With stock module firmware both fans always run together.
+   */
+  static void set_dual_part_fans(const uint8_t speed) {
+    const int8_t side = parser.seenval('P') ? (parser.value_byte() ? 1 : 0) : -1;
+    const uint8_t left  = side == 1 ? printer_dualextruder.fan_speed(0) : speed,
+                  right = side == 0 ? printer_dualextruder.fan_speed(1) : speed;
+    printer_dualextruder.SetPartFans(left, right, speed);
+  }
 #endif
 
 /**
@@ -57,24 +71,13 @@ void GcodeSuite::M106() {
   #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
     if ((MODULE_TOOLHEAD_3DP != ModuleBase::toolhead()) && \
         (MODULE_TOOLHEAD_DUALEXTRUDER != ModuleBase::toolhead())) return;
-    bool seen_p = parser.seenval('P');
-    uint8_t p = parser.byteval('P', 0);
     //uint16_t d = parser.seen('A') ? thermalManager.fan_speed[active_extruder] : 255;
     uint16_t s = parser.ushortval('S', 255);
-    uint8_t max_index = 0;
-    if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead())
-      max_index = 1;
     NOMORE(s, 255U);
-    NOMORE(p, max_index);
-    if (seen_p) {
-      printer1->SetFan(p, s);
-    } else {
-      if (MODULE_TOOLHEAD_3DP == ModuleBase::toolhead()) {
-        printer1->SetFan(0, s);
-      } else if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead()) {
-        printer1->SetFan(active_extruder, s);
-      }
-    }
+    if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead())
+      set_dual_part_fans(s);
+    else
+      printer1->SetFan(0, s);
 
   #else
     const uint8_t p = parser.byteval('P', _ALT_P);
@@ -100,12 +103,10 @@ void GcodeSuite::M106() {
 void GcodeSuite::M107() {
   #if (MOTHERBOARD == BOARD_SNAPMAKER_2_0)
   if (MODULE_TOOLHEAD_3DP != ModuleBase::toolhead() && MODULE_TOOLHEAD_DUALEXTRUDER != ModuleBase::toolhead()) return;
-    uint8_t p = parser.byteval('P', 0);
-    uint8_t max_index = 0;
     if (MODULE_TOOLHEAD_DUALEXTRUDER == ModuleBase::toolhead())
-      max_index = 1;
-    NOMORE(p, max_index);
-    printer1->SetFan(p, 0);
+      set_dual_part_fans(0);
+    else
+      printer1->SetFan(0, 0);
 
   #else
     const uint8_t p = parser.byteval('P', _ALT_P);

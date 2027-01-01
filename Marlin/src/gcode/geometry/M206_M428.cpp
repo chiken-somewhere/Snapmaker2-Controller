@@ -28,10 +28,11 @@
 #include "../../module/motion.h"
 #include "../../libs/buzzer.h"
 
-#include "../snapmaker/src/module/linear.h"
+#include "../../Marlin.h"
 
 /**
  * M206: Set Additional Homing Offset (X Y Z). SCARA aliases T=X, P=Y
+ *       The offset belongs to the mounted toolhead (3DP, dual extruder, laser, CNC).
  *
  * *** @thinkyhead: I recommend deprecating M206 for SCARA in favor of M665.
  * ***              M206 for SCARA will remain enabled in 1.1.x for compatibility.
@@ -41,31 +42,7 @@ void GcodeSuite::M206() {
   LOOP_XYZ(i)
     if (parser.seen(axis_codes[i])) {
       set_home_offset((AxisEnum)i, parser.value_linear_units());
-      switch (linear_p->machine_size()) {
-        case MACHINE_SIZE_A150:
-          if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-            s_home_offset_3dp2e[i] = home_offset[i];
-          else
-            s_home_offset[i] = home_offset[i];
-          break;
-
-        case MACHINE_SIZE_A250:
-          if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-            m_home_offset_3dp2e[i] = home_offset[i];
-          else
-            m_home_offset[i] = home_offset[i];
-          break;
-
-        case MACHINE_SIZE_A350:
-          if (ModuleBase::toolhead() == MODULE_TOOLHEAD_DUALEXTRUDER)
-            l_home_offset_3dp2e[i] = home_offset[i];
-          else
-            l_home_offset[i] = home_offset[i];
-          break;
-
-        default:
-          break;
-      }
+      store_homeoffset(i);
     }
 
   #if ENABLED(MORGAN_SCARA)
@@ -102,7 +79,10 @@ void GcodeSuite::M428() {
     }
   }
 
-  LOOP_XYZ(i) set_home_offset((AxisEnum)i, diff[i]);
+  LOOP_XYZ(i) {
+    set_home_offset((AxisEnum)i, diff[i]);
+    store_homeoffset(i);
+  }
   report_current_position();
   BUZZ(100, 659);
   BUZZ(100, 698);

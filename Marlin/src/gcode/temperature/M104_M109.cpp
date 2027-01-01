@@ -21,6 +21,8 @@
  */
 
 #include "../gcode.h"
+#include "../../../../snapmaker/src/snapmaker.h"
+#include "../../../../snapmaker/src/service/system.h"
 #include "../../module/temperature.h"
 #include "../../module/motion.h"
 #include "../../module/planner.h"
@@ -35,11 +37,23 @@
 #endif
 
 /**
- * M104: Set hot end temperature
+ * M104: Set hot end temperature. S0 without T switches all nozzles off
  */
 void GcodeSuite::M104() {
 
   if (DEBUGGING(DRYRUN)) return;
+
+  // M104 S0 without T: all nozzles off, the bed is not changed
+  if (!parser.seen('T') && parser.seenval('S') && parser.value_celsius() <= 0) {
+    HOTEND_LOOP() thermalManager.setTargetHotend(0, e);
+    #if ENABLED(PRINTJOB_TIMER_AUTOSTART)
+      print_job_timer.stop();
+    #endif
+    #if ENABLED(AUTOTEMP)
+      planner.autotemp_M104_M109();
+    #endif
+    return;
+  }
 
   #if ENABLED(MIXING_EXTRUDER) && MIXING_VIRTUAL_TOOLS > 1
     constexpr int8_t target_extruder = 0;

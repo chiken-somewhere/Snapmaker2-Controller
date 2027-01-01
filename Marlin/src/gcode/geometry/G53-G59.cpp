@@ -28,24 +28,48 @@
 #include "../../module/stepper.h"
 
 /**
+ * Use the workspaces which belong to the mounted toolhead.
+ */
+void GcodeSuite::select_toolhead_workspaces(const uint8_t slot) {
+  if (slot >= TOOLHEAD_SLOT_COUNT) return;
+  float (*table)[XN] = toolhead_coordinate_system[slot];
+  if (table == coordinate_system) return;
+  // An offset of another toolhead must never stay active
+  if (active_coordinate_system >= 0) (void)select_coordinate_system(-1);
+  coordinate_system = table;
+}
+
+/**
+ * Default workspaces. Laser & CNC get a safe Z offset until an origin is set,
+ * workspaces of print heads are the same as machine space.
+ */
+void GcodeSuite::reset_coordinate_systems() {
+  memset(toolhead_coordinate_system, 0, sizeof(toolhead_coordinate_system));
+  LOOP_L_N(i, MAX_COORDINATE_SYSTEMS) {
+    toolhead_coordinate_system[TOOLHEAD_SLOT_LASER][i][Z_AXIS] = SAFE_Z_AXIS_POSITION_SHIFT;
+    toolhead_coordinate_system[TOOLHEAD_SLOT_CNC][i][Z_AXIS] = SAFE_Z_AXIS_POSITION_SHIFT;
+  }
+}
+
+/**
  * Select a coordinate system and update the workspace offset.
  * System index -1 is used to specify machine-native.
+ *
+ * Homing clears position_shift but keeps the selected system. So always apply
+ * the absolute offset, and don't skip it only because the index is the same.
  */
 bool GcodeSuite::select_coordinate_system(const int8_t _new) {
-  if (active_coordinate_system == _new) return false;
+  if (!WITHIN(_new, -1, MAX_COORDINATE_SYSTEMS - 1)) return false;
+  float new_offset[XN] = { 0 };
+  if (_new >= 0) COPY(new_offset, coordinate_system[_new]);
+  bool changed = active_coordinate_system != _new;
+  LOOP_XN(i) if (position_shift[i] != new_offset[i]) changed = true;
+  if (!changed) return false;
   planner.synchronize();
-  float old_offset[XN] = { 0 }, new_offset[XN] = { 0 };
-  if (WITHIN(active_coordinate_system, 0, MAX_COORDINATE_SYSTEMS - 1))
-    COPY(old_offset, coordinate_system[active_coordinate_system]);
-  if (WITHIN(_new, 0, MAX_COORDINATE_SYSTEMS - 1))
-    COPY(new_offset, coordinate_system[_new]);
   active_coordinate_system = _new;
   LOOP_XN(i) {
-    const float diff = new_offset[i] - old_offset[i];
-    if (diff) {
-      position_shift[i] += diff;
-      update_workspace_offset((AxisEnum)i);
-    }
+    position_shift[i] = new_offset[i];
+    update_workspace_offset((AxisEnum)i);
   }
   return true;
 }
@@ -87,6 +111,10 @@ void GcodeSuite::G53() {
  */
 void G54_59(uint8_t subcode=0) {
   const int8_t _space = parser.codenum - 54 + subcode;
+  if (_space >= MAX_COORDINATE_SYSTEMS) {
+    SERIAL_ERROR_MSG("Only G54-G59 are supported");
+    return;
+  }
   if (gcode.select_coordinate_system(_space)) {
     SERIAL_ECHOLNPAIR("Select workspace ", _space);
     report_current_position();

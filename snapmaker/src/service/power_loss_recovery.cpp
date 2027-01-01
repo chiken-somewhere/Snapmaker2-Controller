@@ -22,6 +22,7 @@
 
 #include "../common/debug.h"
 
+#include "../module/toolhead_dualextruder.h"
 #include "../module/linear.h"
 #include "../module/enclosure.h"
 #include "../module/toolhead_3dp.h"
@@ -507,8 +508,14 @@ void PowerLossRecovery::Resume3DP() {
 	thermalManager.wait_for_hotend(pre_data_.active_extruder, true);
 
   	// recover FAN speed after heating to save time
-	for (int i = 0; i < PP_FAN_COUNT; i++) {
-		printer1->SetFan(i, pre_data_.FanSpeed[i]);
+	if (pre_data_.toolhead == MODULE_TOOLHEAD_DUALEXTRUDER) {
+		printer_dualextruder.SetPartFans(pre_data_.FanSpeed[0], pre_data_.FanSpeed[1], MAX(pre_data_.FanSpeed[0], pre_data_.FanSpeed[1]));
+		printer1->SetFan(2, pre_data_.FanSpeed[2]);
+	}
+	else {
+		for (int i = 0; i < PP_FAN_COUNT; i++) {
+			printer1->SetFan(i, pre_data_.FanSpeed[i]);
+		}
 	}
 
 	if (pre_data_.toolhead == MODULE_TOOLHEAD_DUALEXTRUDER)

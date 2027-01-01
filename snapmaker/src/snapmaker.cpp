@@ -22,6 +22,7 @@
 
 #include "common/debug.h"
 #include "hmi/event_handler.h"
+#include "service/safety.h"
 #include "module/can_host.h"
 #include "module/linear.h"
 #include "service/system.h"
@@ -252,6 +253,8 @@ static void heartbeat_task(void *param) {
     #if HAS_FILAMENT_SENSOR
       runout.run();
     #endif
+
+    safety.Process();
 
     systemservice.CheckException();
 

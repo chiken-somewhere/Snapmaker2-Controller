@@ -32,8 +32,9 @@
 
 FilamentMonitor runout;
 
-bool FilamentMonitorBase::enabled = false,
-     FilamentMonitorBase::filament_ran_out;  // = false
+bool FilamentMonitorBase::filament_ran_out;  // = false
+volatile bool FilamentMonitorBase::pause_requested; // = false
+uint8_t FilamentMonitorBase::enabled_mask[2] = { 0, 0 };
 uint8_t FilamentMonitorBase::statefromcan = 0;
 millis_t FilamentMonitorBase::ranout_timer = 0;
 
